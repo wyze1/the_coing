@@ -1,7 +1,11 @@
 name: Build
 
+# Only the GIF Wallpaper branch builds and publishes to the "latest" release (which the apps'
+# auto-update reads). Other branches in this repo never touch the release.
 on:
   push:
+    branches:
+      - claude/gif-wallpaper-project-hn9tvy
   workflow_dispatch:
 
 permissions:
@@ -46,6 +50,7 @@ jobs:
 
   release:
     needs: [android, windows]
+    if: github.ref == 'refs/heads/claude/gif-wallpaper-project-hn9tvy'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

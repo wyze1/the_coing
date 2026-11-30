@@ -4,6 +4,8 @@ name: Device test
 # screen off/on and app switches (test/device/run.sh). Screenshots and logs are uploaded.
 on:
   push:
+    branches:
+      - claude/gif-wallpaper-project-hn9tvy
     paths:
       - 'app/**'
       - 'test/device/**'
