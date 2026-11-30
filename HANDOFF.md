@@ -4,7 +4,7 @@ Paste this into a new chat to pick up where we left off.
 
 ## What this is
 Two apps in the GitHub repo **wyze1/the_coing**, branch **`claude/gif-wallpaper-project-hn9tvy`** (earlier work was on `ccr-f912ad8e-ynokh4`):
-- **Android** live wallpaper for a Galaxy S25+ (`app/`, Kotlin, version 2.5 / versionCode 16).
+- **Android** live wallpaper for a Galaxy S25+ (`app/`, Kotlin, version 2.7; versionCode = 100 + CI run number).
 - **Windows 11** tray app that plays the wallpaper behind the desktop icons (`windows/GifWallpaper/`, C# .NET 8 WinForms + WebView2).
 
 Both play GIFs, animated WebP and videos (MP4 etc.).
@@ -29,6 +29,13 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
   - Phone: GL shader for videos, `drawBitmapMesh` for GIFs, AGSL preview on Android 13+.
   - Windows: a WebGL layer.
 - **Pause:** phone = double-tap an empty spot on the home screen (launcher `COMMAND_TAP`, toggleable) or the Paused switch; Windows = middle-click the tray icon, tray **Pause**, or the Settings checkbox. Saved in prefs/settings; the animation clock freezes so breathing/swirl/color cycling resume from the same spot.
+- **Lock screen (phone):** optional separate picture (`Prefs.lockMediaFile`). The engine uses Android 14+ `wallpaperFlags`, or the keyguard state when one engine serves both screens, and swaps on screen off / unlock. Look settings are shared.
+- **Battery:** frame rate limit (No limit/60/30/24/15/10/5). Power saving (phone) / Energy saver (Windows) can cap to 15 fps or pause. Everything stops when the screen is off (phone), or when the PC is locked or the display is off (Windows), as well as when covered.
+- **Auto-update:** CI writes `version.json` (`build`, `versionCode`) to the release.
+  - Phone: checks when the app opens (every 6 h at most) and once a day from the wallpaper. It downloads in the background, posts a notification and installs via PackageInstaller. The first update needs a confirm tap and "allow installs from this app".
+  - Windows: checks 1 min after start and every 6 h. It downloads to `%LOCALAPPDATA%\GifWallpaper\app\GifWallpaper-N.exe` and launches it, and the new copy takes over.
+  - Downloads are used only if their build is really newer.
+- **Look:** phone uses `AppTheme` (light/dark, `values-night`), rounded cards, pill buttons. Windows uses `Theme.cs` (light/dark, rounded Win11 corners, `RoundButton`, themed tray menu).
 - **Phone UI:** scrollable settings screen; every slider has **− / +** buttons (hold to repeat) and Reset.
 - **Windows UI:** Settings window (double-click the tray icon) with sliders and − / + / Reset, plus right-click tray menu shortcuts. It pauses when a maximized or full-screen app covers it, works on every monitor, and has an app icon (`art/make_icons.py` generates all icons).
 
@@ -54,7 +61,5 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
 
 ## Ideas not done yet
 - Playlist / rotate wallpapers
-- Separate home and lock screen wallpapers
-- Frame-rate cap / battery saver options
-- Auto-update button
+- Separate look settings (zoom/colors) for the lock screen picture
 - Presets
