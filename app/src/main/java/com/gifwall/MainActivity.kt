@@ -18,13 +18,12 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.VideoView
 import java.io.File
 
 class MainActivity : Activity() {
 
     private lateinit var preview: ImageView
-    private lateinit var videoPreview: VideoView
+    private lateinit var videoPreview: VideoPreview
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,6 +78,11 @@ class MainActivity : Activity() {
         // The wallpaper may have been paused by a double-tap while we were away.
         findViewById<Switch>(R.id.pausedSwitch).isChecked = Prefs.paused(this)
         if (videoPreview.visibility == View.VISIBLE) videoPreview.start()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        videoPreview.pause() // don't keep decoding video while the app is in the background
     }
 
     /** Opens Google Photos directly (includes cloud-only items, no settings needed). */
@@ -372,7 +376,7 @@ class MainActivity : Activity() {
             get = { Prefs.zoom(this) },
             save = { putFloat(Prefs.KEY_ZOOM, it) },
             label = { "Zoom: ${Fmt.num(it * 100, 1)}%" })
-        addSlider("Hue", -180f, 180f, 0.5f, 0f,
+        addSlider("Hue", -Prefs.HUE_MAX, Prefs.HUE_MAX, 0.5f, 0f,
             get = { Prefs.hue(this) },
             save = { putFloat(Prefs.KEY_HUE, it) },
             label = { Hue.label(it) })
@@ -570,7 +574,9 @@ class MainActivity : Activity() {
             v.translationX = Prefs.panX(this) * frame.width
             v.translationY = Prefs.panY(this) * frame.height
         }
-        preview.colorFilter = Prefs.colorFilter(this)
+        val colors = Prefs.colorFilter(this)
+        preview.colorFilter = colors
+        videoPreview.setColorFilter(colors) // the video preview shows colors too now
         if (::focalOverlay.isInitialized) focalOverlay.invalidate()
         applyPreviewSwirl()
     }

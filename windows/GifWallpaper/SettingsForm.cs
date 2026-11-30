@@ -137,7 +137,7 @@ internal sealed class SettingsForm : Form
             get: () => _app.Current.Zoom, set: _app.SetZoom, fmt: v => Pct(v));
         AddSlider(root, "Speed", 0.1, 5, 1, log: true, step: 0.01,
             get: () => _app.Current.Speed, set: _app.SetSpeed, fmt: v => Num(v) + "×");
-        AddSlider(root, "Hue", -180, 180, 0, log: false, step: 1,
+        AddSlider(root, "Hue", -360, 360, 0, log: false, step: 1,
             get: () => _app.Current.Hue, set: v => _app.SetHue((int)Math.Round(v)),
             fmt: v => v == 0 ? "normal" : (v > 0 ? "+" : "−") + Num(Math.Abs(v)) + "°");
         AddSlider(root, "Brightness", 0, 3, 1, log: false, step: 0.005,

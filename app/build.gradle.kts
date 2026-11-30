@@ -13,7 +13,7 @@ android {
         targetSdk = 35
         // CI passes its run number so every published build is newer than the last (auto-update).
         versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull()?.plus(100) ?: 17
-        versionName = "2.7"
+        versionName = "2.8"
     }
 
     // Fixed key so new builds install over old ones without uninstalling.

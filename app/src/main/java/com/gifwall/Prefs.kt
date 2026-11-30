@@ -104,12 +104,14 @@ object Prefs {
     fun flipH(context: Context) = get(context).getBoolean(KEY_FLIP_H, false)
     fun flipV(context: Context) = get(context).getBoolean(KEY_FLIP_V, false)
 
-    /** Hue shift in degrees, -180..180. */
+    const val HUE_MAX = 360f
+
+    /** Hue shift in degrees, -360..360 (two full trips around the color wheel). */
     fun hue(context: Context): Float {
         val p = get(context)
         val v = if (p.contains(KEY_HUE)) p.getFloat(KEY_HUE, 0f)
         else runCatching { p.getInt(KEY_HUE_OLD, 0).toFloat() }.getOrDefault(0f)
-        return v.coerceIn(-180f, 180f)
+        return v.coerceIn(-HUE_MAX, HUE_MAX)
     }
 
     fun brightness(context: Context) =

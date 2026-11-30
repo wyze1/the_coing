@@ -452,8 +452,8 @@ internal sealed class TrayApp : ApplicationContext
 
     internal void SetHue(int deg)
     {
-        // Keep within -180..180 so it wraps around the color wheel.
-        deg = ((deg + 180) % 360 + 360) % 360 - 180;
+        // Keep within -360..360 (the slider's range); beyond that it wraps around the color wheel.
+        if (deg > 360 || deg < -360) deg = ((deg + 360) % 720 + 720) % 720 - 360;
         _settings.Hue = deg;
         _settings.Save();
         UpdateHueChecks();

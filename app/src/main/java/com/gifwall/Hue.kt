@@ -28,14 +28,20 @@ object Hue {
         }
     }
 
+    /**
+     * Hue shift as a true rotation of the color wheel (around the grey axis of RGB space). Unlike
+     * CSS hue-rotate() it keeps colors vivid: +120° turns pure green into pure blue.
+     * The Windows page uses the same formula.
+     */
     private fun hueRows(degrees: Float): FloatArray {
         val a = Math.toRadians(degrees.toDouble())
         val c = cos(a).toFloat()
-        val s = sin(a).toFloat()
+        val k = (1f - c) / 3f
+        val q = (sin(a) / Math.sqrt(3.0)).toFloat()
         return floatArrayOf(
-            0.213f + c * 0.787f - s * 0.213f, 0.715f - c * 0.715f - s * 0.715f, 0.072f - c * 0.072f + s * 0.928f,
-            0.213f - c * 0.213f + s * 0.143f, 0.715f + c * 0.285f + s * 0.140f, 0.072f - c * 0.072f - s * 0.283f,
-            0.213f - c * 0.213f - s * 0.787f, 0.715f - c * 0.715f + s * 0.715f, 0.072f + c * 0.928f + s * 0.072f,
+            c + k, k - q, k + q,
+            k + q, c + k, k - q,
+            k - q, k + q, c + k,
         )
     }
 

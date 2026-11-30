@@ -166,11 +166,12 @@ internal sealed class WallpaperForm : Form
     'values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0"/></filter>';
   document.body.appendChild(svg);
   const cmm = svg.querySelector('#cmm');
+  // True rotation of the color wheel around RGB's grey axis (keeps colors vivid); same as Hue.kt.
   function hueRows(deg) {
-    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-    return [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928,
-            0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283,
-            0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072];
+    const a = deg * Math.PI / 180, c = Math.cos(a), k = (1 - c) / 3, q = Math.sin(a) / Math.sqrt(3);
+    return [c + k, k - q, k + q,
+            k + q, c + k, k - q,
+            k - q, k + q, c + k];
   }
   function mul(a, b) {
     const m = [];
