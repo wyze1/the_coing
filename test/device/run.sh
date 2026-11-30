@@ -19,6 +19,8 @@ adb wait-for-device
 adb install -r "$APK" || { echo "install failed"; exit 1; }
 adb shell settings put system screen_off_timeout 1800000
 adb shell settings put secure doze_enabled 0 2>/dev/null
+# A swipe lock screen, so screen off/on really shows the keyguard (lock screen picture test).
+adb shell locksettings set-disabled false 2>&1 | sed 's/^/   locksettings: /'
 
 # Copy a local file into the app's private storage (debug build: run-as works).
 to_app() { # local_file app_relative_path
@@ -50,6 +52,17 @@ check() { # name expect
 }
 
 set_wallpaper() { # tag
+  set_wallpaper_once "$1"
+  if ! grep -q "$PKG" "$OUT/dumpsys-wallpaper-$1.txt"; then
+    echo "   not set yet; trying again"
+    set_wallpaper_once "$1-retry"
+    cp "$OUT/dumpsys-wallpaper-$1-retry.txt" "$OUT/dumpsys-wallpaper-$1.txt"
+  fi
+  if grep -q "$PKG" "$OUT/dumpsys-wallpaper-$1.txt"; then say "$1: wallpaper set"; else
+    say "$1: COULD NOT SET WALLPAPER"; FAILS=$((FAILS + 1)); fi
+}
+
+set_wallpaper_once() { # tag
   adb shell am force-stop $PKG
   adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER \
     --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT $PKG/.GifWallpaperService >/dev/null
@@ -71,8 +84,6 @@ set_wallpaper() { # tag
   adb shell input keyevent KEYCODE_HOME
   sleep 4
   adb shell dumpsys wallpaper > "$OUT/dumpsys-wallpaper-$1.txt"
-  if grep -q "$PKG" "$OUT/dumpsys-wallpaper-$1.txt"; then say "$1: wallpaper set"; else
-    say "$1: COULD NOT SET WALLPAPER"; FAILS=$((FAILS + 1)); fi
 }
 
 screen_cycle() { # tag home_expect lock_expect
@@ -80,6 +91,7 @@ screen_cycle() { # tag home_expect lock_expect
   sleep 4
   adb shell input keyevent KEYCODE_WAKEUP
   sleep 4
+  echo "   keyguard: $(adb shell dumpsys window | grep -m1 -o 'mDreamingLockscreen=[a-z]*\|isKeyguardShowing=[a-z]*\|mShowingLockscreen=[a-z]*')"
   check "$1-2-lockscreen" "$3"
   adb shell wm dismiss-keyguard
   sleep 4
