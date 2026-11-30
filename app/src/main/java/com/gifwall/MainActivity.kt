@@ -54,6 +54,12 @@ class MainActivity : Activity() {
                 refreshPreviewLook()
             }
         }
+        listOf(R.id.doubleTapSwitch to Prefs.KEY_DOUBLE_TAP_PAUSE, R.id.pausedSwitch to Prefs.KEY_PAUSED)
+            .forEach { (id, key) ->
+                val sw = findViewById<Switch>(id)
+                sw.isChecked = Prefs.get(this).getBoolean(key, key == Prefs.KEY_DOUBLE_TAP_PAUSE)
+                sw.setOnCheckedChangeListener { _, on -> Prefs.get(this).edit().putBoolean(key, on).apply() }
+            }
         // Pan needs the preview's size, which is known only after layout.
         findViewById<View>(R.id.previewFrame).post { refreshPreviewLook() }
 
@@ -66,6 +72,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // The wallpaper may have been paused by a double-tap while we were away.
+        findViewById<Switch>(R.id.pausedSwitch).isChecked = Prefs.paused(this)
         if (videoPreview.visibility == View.VISIBLE) videoPreview.start()
     }
 

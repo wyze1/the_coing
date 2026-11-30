@@ -3,8 +3,8 @@
 Paste this into a new chat to pick up where we left off.
 
 ## What this is
-Two apps in the GitHub repo **wyze1/the_coing**, branch **`ccr-f912ad8e-ynokh4`**:
-- **Android** live wallpaper for a Galaxy S25+ (`app/`, Kotlin, version 2.4 / versionCode 15).
+Two apps in the GitHub repo **wyze1/the_coing**, branch **`claude/gif-wallpaper-project-hn9tvy`** (earlier work was on `ccr-f912ad8e-ynokh4`):
+- **Android** live wallpaper for a Galaxy S25+ (`app/`, Kotlin, version 2.5 / versionCode 16).
 - **Windows 11** tray app that plays the wallpaper behind the desktop icons (`windows/GifWallpaper/`, C# .NET 8 WinForms + WebView2).
 
 Both play GIFs, animated WebP and videos (MP4 etc.).
@@ -28,6 +28,7 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
 - **Swirl / twirl warp:** depth −3…+3 turns, size, motion (back-and-forth period), center = picture center or a focal point.
   - Phone: GL shader for videos, `drawBitmapMesh` for GIFs, AGSL preview on Android 13+.
   - Windows: a WebGL layer.
+- **Pause:** phone = double-tap an empty spot on the home screen (launcher `COMMAND_TAP`, toggleable) or the Paused switch; Windows = middle-click the tray icon, tray **Pause**, or the Settings checkbox. Saved in prefs/settings; the animation clock freezes so breathing/swirl/color cycling resume from the same spot.
 - **Phone UI:** scrollable settings screen; every slider has **− / +** buttons (hold to repeat) and Reset.
 - **Windows UI:** Settings window (double-click the tray icon) with sliders and − / + / Reset, plus right-click tray menu shortcuts. It pauses when a maximized or full-screen app covers it, works on every monitor, and has an app icon (`art/make_icons.py` generates all icons).
 
@@ -54,7 +55,6 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
 ## Ideas not done yet
 - Playlist / rotate wallpapers
 - Separate home and lock screen wallpapers
-- Double-tap to pause
 - Frame-rate cap / battery saver options
 - Auto-update button
 - Presets

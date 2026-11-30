@@ -39,6 +39,8 @@ object Prefs {
     const val KEY_SWIRL_SIZE = "swirl_size"
     const val KEY_SWIRL_CENTER = "swirl_center"
     const val KEY_SWIRL_PERIOD = "swirl_period"
+    const val KEY_DOUBLE_TAP_PAUSE = "double_tap_pause"
+    const val KEY_PAUSED = "paused"
     fun keyPointX(i: Int) = "point${i + 1}_x"
     fun keyPointY(i: Int) = "point${i + 1}_y"
 
@@ -70,6 +72,9 @@ object Prefs {
 
     fun scale(context: Context): String =
         get(context).getString(KEY_SCALE, SCALE_FILL) ?: SCALE_FILL
+
+    fun doubleTapPause(context: Context) = get(context).getBoolean(KEY_DOUBLE_TAP_PAUSE, true)
+    fun paused(context: Context) = get(context).getBoolean(KEY_PAUSED, false)
 
     fun flipH(context: Context) = get(context).getBoolean(KEY_FLIP_H, false)
     fun flipV(context: Context) = get(context).getBoolean(KEY_FLIP_V, false)

@@ -128,8 +128,20 @@ class VideoRenderer(private val output: Surface, private val file: File) {
         if (visible) applySpeed()
     }
 
+    // Animation clock that stands still while hidden or paused (see the engine's clock).
+    private var clockOffset = 0L
+    private var frozenAt = -1L
+    private fun clock() =
+        if (frozenAt >= 0) frozenAt else android.os.SystemClock.uptimeMillis() - clockOffset
+
     fun setVisible(v: Boolean) = h.post {
         visible = v
+        if (v && frozenAt >= 0) {
+            clockOffset = android.os.SystemClock.uptimeMillis() - frozenAt
+            frozenAt = -1
+        } else if (!v && frozenAt < 0) {
+            frozenAt = clock()
+        }
         startBreathTick()
         val p = player ?: return@post
         if (!ready) return@post
@@ -182,6 +194,7 @@ class VideoRenderer(private val output: Surface, private val file: File) {
             setOnPreparedListener {
                 ready = true
                 if (visible) { it.start(); applySpeed() }
+                else runCatching { it.seekTo(0) } // starting paused: show the first frame
             }
             setOnErrorListener { _, _, _ -> true }
             prepareAsync()
@@ -214,7 +227,7 @@ class VideoRenderer(private val output: Surface, private val file: File) {
             var fx = 0f
             var fy = 0f
             breath?.let { cfg ->
-                Breath.at(cfg, android.os.SystemClock.uptimeMillis())?.let { b ->
+                Breath.at(cfg, clock())?.let { b ->
                     bs = b.scale
                     fx = ox - hw + b.fx * 2f * hw
                     fy = oy + hh - b.fy * 2f * hh
@@ -241,7 +254,7 @@ class VideoRenderer(private val output: Surface, private val file: File) {
             GLES20.glEnableVertexAttribArray(aTex)
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, texMatrix, 0)
             // Colors: 3x3 matrix (column-major for GL) + offset.
-            val aff = colorCfg?.let { ColorFx.affine(it, android.os.SystemClock.uptimeMillis()) }
+            val aff = colorCfg?.let { ColorFx.affine(it, clock()) }
             if (aff != null) for (i in 0 until 9) hue[i] = aff[(i % 3) * 3 + i / 3]
             GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(program, "uHue"), 1, false, hue, 0)
             GLES20.glUniform3f(
@@ -249,7 +262,7 @@ class VideoRenderer(private val output: Surface, private val file: File) {
                 aff?.get(9) ?: 0f, aff?.get(10) ?: 0f, aff?.get(11) ?: 0f,
             )
             // Swirl: center, radius (in aspect-corrected image units) and twist angle.
-            val sw = swirl?.let { Swirl.at(it, android.os.SystemClock.uptimeMillis()) }
+            val sw = swirl?.let { Swirl.at(it, clock()) }
             val aspect = videoW.toFloat() / videoH
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAspect"), aspect)
             GLES20.glUniform4f(

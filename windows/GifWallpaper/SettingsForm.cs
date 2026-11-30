@@ -14,6 +14,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _flipH = new() { Text = "Flip horizontally", AutoSize = true };
     private readonly CheckBox _flipV = new() { Text = "Flip vertically", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
+    private readonly CheckBox _paused = new() { Text = "Paused (show a still frame; middle-click the tray icon to toggle)", AutoSize = true };
     private readonly CheckBox _invert = new() { Text = "Invert colors (negative)", AutoSize = true };
     private readonly Label _panLabel = new() { AutoSize = true };
     private readonly CheckBox _breathe = new() { Text = "Make the picture breathe (slow zoom in and out)", AutoSize = true };
@@ -74,6 +75,8 @@ internal sealed class SettingsForm : Form
         AddFullRow(root, Heading("Wallpaper file"));
         AddFullRow(root, _fileLabel);
         AddFullRow(root, choose);
+        AddFullRow(root, _paused);
+        _paused.CheckedChanged += (_, _) => { if (!_loading) _app.SetPaused(_paused.Checked); };
 
         // --- Layout
         AddFullRow(root, Heading("Picture"));
@@ -260,7 +263,7 @@ internal sealed class SettingsForm : Form
         RefreshAll();
     }
 
-    private void RefreshAll()
+    internal void RefreshAll()
     {
         _loading = true;
         try
@@ -273,6 +276,7 @@ internal sealed class SettingsForm : Form
             _flipV.Checked = s.FlipV;
             _startup.Checked = TrayApp.IsStartupEnabled();
             _invert.Checked = s.Invert;
+            _paused.Checked = s.Paused;
             _breathe.Checked = s.Breathe;
             _swirl.Checked = s.Swirl;
             _swirlCenter.SelectedIndex = Math.Clamp(s.SwirlCenter, 0, 4);

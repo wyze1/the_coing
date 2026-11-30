@@ -16,7 +16,9 @@ A tiny Android app that plays any GIF, animated WebP, or MP4 video as a live wal
 5. Tap **Set as wallpaper** → **Set wallpaper** → choose Home screen or Home and lock screens.
 
 To change the GIF later, just open the app and choose a new one; the wallpaper updates right away.
-The animation pauses whenever the wallpaper isn't visible, to save battery.
+5. **Double-tap to pause:** double-tap an empty spot on the home screen to freeze the wallpaper on its current frame; double-tap again to resume. The **Playback** section has the on/off switch for this and a **Paused** switch. (If One UI's "Double tap to turn off screen" is on, it may take the gesture first.)
+
+The animation also pauses whenever the wallpaper isn't visible, to save battery.
 
 ## Build yourself
 `./gradlew assembleRelease` (needs the Android SDK). GitHub Actions builds it on every push.
@@ -29,5 +31,7 @@ A tray app that plays a GIF or video (MP4, WebM, MOV) behind your desktop icons,
 2. Pick a GIF or video. It starts playing behind your icons.
 3. **Double-click the tray icon** (near the clock) to open **Settings**: choose a file, Fill/Fit, sliders for **Zoom** (10%–1000%), **Speed** (0.1×–5×), **Hue**, **Brightness** (0%–300%) and **Saturation** (0%–400%), **Contrast**, **Tint color/strength**, **Color cycle** with − / + / Reset buttons, **Invert colors**, **Pan** arrows, **Flip**, **Breathing** (depth, length, focus mode, and 4 focal points you place by clicking a still of your wallpaper), **Swirl** (depth, size, motion, center), and **Start with Windows**. Everything applies instantly. The right-click tray menu has the same options for quick access.
 
-The animation pauses on any monitor where a maximized or full-screen app covers it. Exiting restores your normal wallpaper.
+**Pause / resume:** middle-click the tray icon, use **Pause** in the tray menu, or the **Paused** box in Settings. The paused state is remembered across restarts.
+
+The animation also pauses on any monitor where a maximized or full-screen app covers it. Exiting restores your normal wallpaper.
 Source is in `windows/GifWallpaper` (C#/.NET 8 + WebView2).

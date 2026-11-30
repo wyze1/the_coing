@@ -15,6 +15,7 @@ internal sealed class Settings
     public double Saturation { get; set; } = 1.0;
     public double PanX { get; set; }
     public double PanY { get; set; }
+    public bool Paused { get; set; }                   // user pause: show a still frame
 
     // Breathing: slow zoom in/out around a focal point (image fractions 0..1).
     public bool Breathe { get; set; }

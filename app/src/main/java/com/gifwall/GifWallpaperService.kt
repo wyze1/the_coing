@@ -12,6 +12,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import android.view.ViewConfiguration
+import android.app.WallpaperManager
+import android.os.Bundle
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -43,11 +46,30 @@ class GifWallpaperService : WallpaperService() {
         private var swirl = Swirl.config(this@GifWallpaperService)
         private var colorCfg = ColorFx.config(this@GifWallpaperService)
         private fun needsTick() = breath.on || swirl.animated || colorCfg.cycling
+
+        // Paused (double-tap or the app's switch): show a still frame, stop all animation.
+        private var paused = Prefs.paused(this@GifWallpaperService)
+        private val playing get() = visible && !paused
+
+        // Animation clock that stands still while not playing, so breathing / swirl / color
+        // cycling carry on from the same spot instead of jumping.
+        private var clockOffset = 0L
+        private var frozenAt = -1L
+        private fun clock() = if (frozenAt >= 0) frozenAt else SystemClock.uptimeMillis() - clockOffset
+        private fun freezeClock() { if (frozenAt < 0) frozenAt = clock() }
+        private fun thawClock() {
+            if (frozenAt >= 0) { clockOffset = SystemClock.uptimeMillis() - frozenAt; frozenAt = -1 }
+        }
+
+        // Double-tap detection from the launcher's tap commands (taps on empty home-screen space).
+        private var lastTapAt = 0L
+        private var lastTapX = 0
+        private var lastTapY = 0
         private var settingFilter = false
 
         /** Applies the color settings (at this moment, for cycling) to whatever draws the picture. */
         private fun applyColor() {
-            val f = ColorFx.filter(colorCfg, SystemClock.uptimeMillis())
+            val f = ColorFx.filter(colorCfg, clock())
             settingFilter = true // setting a filter makes the drawable ask for a redraw; skip that
             try {
                 drawable?.colorFilter = f
@@ -58,7 +80,7 @@ class GifWallpaperService : WallpaperService() {
         }
         private val breathTick = object : Runnable {
             override fun run() {
-                if (!visible || !needsTick() || isVideo) return
+                if (!playing || !needsTick() || isVideo) return
                 if (colorCfg.cycling) applyColor()
                 if (movie == null) drawFrame() // the Movie path already redraws on its own timer
                 handler.postDelayed(this, 33)
@@ -67,13 +89,13 @@ class GifWallpaperService : WallpaperService() {
 
         private fun startBreathTick() {
             handler.removeCallbacks(breathTick)
-            if (visible && needsTick() && !isVideo) handler.post(breathTick)
+            if (playing && needsTick() && !isVideo) handler.post(breathTick)
         }
 
         private val movieTick = object : Runnable {
             override fun run() {
                 drawFrame()
-                if (visible && movie != null) handler.postDelayed(this, 20)
+                if (playing && movie != null) handler.postDelayed(this, 20)
             }
         }
 
@@ -100,6 +122,12 @@ class GifWallpaperService : WallpaperService() {
         }
 
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
+            if (key == Prefs.KEY_DOUBLE_TAP_PAUSE) return
+            if (key == Prefs.KEY_PAUSED) {
+                paused = Prefs.paused(ctx)
+                updatePlayback()
+                return
+            }
             if (key == Prefs.KEY_SPEED && isVideo) {
                 // Change video speed in place, without restarting it.
                 speed = Prefs.speed(ctx)
@@ -125,8 +153,14 @@ class GifWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
+            updatePlayback()
+        }
+
+        /** Start or stop everything that moves, from [visible] and [paused]. */
+        private fun updatePlayback() {
             val anim = drawable as? AnimatedImageDrawable
-            if (isVisible) {
+            if (playing) {
+                thawClock()
                 anim?.start()
                 video?.setVisible(true)
                 if (movie != null) {
@@ -135,13 +169,34 @@ class GifWallpaperService : WallpaperService() {
                     handler.post(movieTick)
                 }
                 startBreathTick()
-                drawFrame()
             } else {
-                // Pause when the screen is off or an app covers the wallpaper.
+                // Pause when the screen is off, an app covers the wallpaper, or the user paused it.
+                freezeClock()
                 anim?.stop()
                 video?.setVisible(false)
                 handler.removeCallbacksAndMessages(null)
             }
+            drawFrame()
+        }
+
+        override fun onCommand(
+            action: String?, x: Int, y: Int, z: Int, extras: Bundle?, resultRequested: Boolean,
+        ): Bundle? {
+            if (action == WallpaperManager.COMMAND_TAP && Prefs.doubleTapPause(ctx)) {
+                val now = SystemClock.uptimeMillis()
+                val slop = ViewConfiguration.get(ctx).scaledDoubleTapSlop
+                val dx = x - lastTapX
+                val dy = y - lastTapY
+                if (now - lastTapAt <= DOUBLE_TAP_MS && dx * dx + dy * dy <= slop * slop) {
+                    lastTapAt = 0L // a third tap starts a new pair
+                    Prefs.get(ctx).edit().putBoolean(Prefs.KEY_PAUSED, !paused).apply()
+                } else {
+                    lastTapAt = now
+                    lastTapX = x
+                    lastTapY = y
+                }
+            }
+            return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -185,7 +240,7 @@ class GifWallpaperService : WallpaperService() {
                     movieTime = 0.0
                     lastTick = SystemClock.uptimeMillis()
                     updateBounds()
-                    if (visible) handler.post(movieTick)
+                    if (playing) handler.post(movieTick)
                     return
                 }
                 // Not a GIF Movie can read (e.g. animated WebP): play at normal speed.
@@ -195,10 +250,10 @@ class GifWallpaperService : WallpaperService() {
                 ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
             }.getOrNull()?.also { d ->
                 d.callback = this
-                d.colorFilter = ColorFx.filter(colorCfg, SystemClock.uptimeMillis())
+                d.colorFilter = ColorFx.filter(colorCfg, clock())
                 (d as? AnimatedImageDrawable)?.let {
                     it.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-                    if (visible) it.start()
+                    if (playing) it.start()
                 }
             }
             updateBounds()
@@ -216,7 +271,7 @@ class GifWallpaperService : WallpaperService() {
             )
             video = r
             applyLook()
-            if (visible) r.setVisible(true)
+            if (playing) r.setVisible(true)
         }
 
         private fun releasePlayer() {
@@ -272,7 +327,7 @@ class GifWallpaperService : WallpaperService() {
                 canvas.drawColor(Color.BLACK)
                 canvas.save()
                 // Breathing: zoom the whole picture around the focal point (outermost transform).
-                Breath.at(breath, SystemClock.uptimeMillis())?.let { b ->
+                Breath.at(breath, clock())?.let { b ->
                     val (px, py) = imageToScreen(b.fx, b.fy)
                     canvas.scale(b.scale, b.scale, px, py)
                 }
@@ -283,7 +338,7 @@ class GifWallpaperService : WallpaperService() {
                     surfaceW / 2f, surfaceH / 2f,
                 )
                 val m = movie
-                val sw = Swirl.at(swirl, SystemClock.uptimeMillis())
+                val sw = Swirl.at(swirl, clock())
                 if (sw != null) drawSwirled(canvas, sw)
                 else if (m != null) drawMovie(canvas, m)
                 else drawable?.draw(canvas)
@@ -329,7 +384,8 @@ class GifWallpaperService : WallpaperService() {
 
         private fun advanceMovie(m: Movie) {
             val now = SystemClock.uptimeMillis()
-            movieTime = (movieTime + (now - lastTick) * speed) % m.duration()
+            // While paused, redraws (e.g. rotation) keep showing the same frame.
+            if (playing) movieTime = (movieTime + (now - lastTick) * speed) % m.duration()
             lastTick = now
             m.setTime(movieTime.toInt())
         }
@@ -415,5 +471,9 @@ class GifWallpaperService : WallpaperService() {
         override fun unscheduleDrawable(who: Drawable, what: Runnable) {
             handler.removeCallbacks(what, who)
         }
+    }
+
+    private companion object {
+        const val DOUBLE_TAP_MS = 400L
     }
 }

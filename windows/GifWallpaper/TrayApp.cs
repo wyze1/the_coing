@@ -17,7 +17,7 @@ internal sealed class TrayApp : ApplicationContext
     private static readonly double[] Brights = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2 };
     private static readonly double[] Sats = { 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2 };
     private readonly ToolStripMenuItem _fitItem, _startupItem, _speedItem, _zoomItem, _flipHItem, _flipVItem, _hueItem,
-        _brightItem, _satItem, _panItem, _breathItem, _swirlItem, _invertItem;
+        _brightItem, _satItem, _panItem, _breathItem, _swirlItem, _invertItem, _pauseItem;
     private readonly List<WallpaperForm> _forms = new();
     private readonly System.Windows.Forms.Timer _coverTimer = new() { Interval = 1500 };
     private readonly ExplorerWatcher _watcher;
@@ -68,6 +68,9 @@ internal sealed class TrayApp : ApplicationContext
         var settingsItem = new ToolStripMenuItem("Settings…", null, (_, _) => OpenSettings());
         settingsItem.Font = new Font(settingsItem.Font, FontStyle.Bold); // default (double-click) action
         menu.Items.Add(settingsItem);
+        _pauseItem = new ToolStripMenuItem("Pause", null, (_, _) => SetPaused(!_settings.Paused))
+            { Checked = _settings.Paused, ShortcutKeyDisplayString = "Middle-click icon" };
+        menu.Items.Add(_pauseItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Choose GIF or video…", null, (_, _) => ChooseFile());
         menu.Items.Add(_speedItem);
@@ -153,6 +156,8 @@ internal sealed class TrayApp : ApplicationContext
             Visible = true,
         };
         _tray.DoubleClick += (_, _) => OpenSettings();
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Middle) SetPaused(!_settings.Paused); };
+        UpdateTrayText();
 
         _watcher = new ExplorerWatcher(() => _ = RebuildAsync());
         SystemEvents.DisplaySettingsChanged += (_, _) => _ = RebuildAsync();
@@ -201,6 +206,20 @@ internal sealed class TrayApp : ApplicationContext
         _invertItem.Checked = _settings.Invert;
         foreach (var f in _forms) f.SetColor(_settings);
     }
+
+    /// <summary>Pause or resume the wallpaper on every monitor (a still frame stays up).</summary>
+    internal void SetPaused(bool paused)
+    {
+        _settings.Paused = paused;
+        _settings.Save();
+        _pauseItem.Checked = paused;
+        UpdateTrayText();
+        UpdatePausedState();
+        if (_settingsForm is { IsDisposed: false }) _settingsForm.RefreshAll();
+    }
+
+    private void UpdateTrayText() =>
+        _tray.Text = _settings.Paused ? "GIF Wallpaper (paused)" : "GIF Wallpaper";
 
     /// <summary>Change swirl settings and apply them live.</summary>
     internal void UpdateSwirl(Action<Settings> change)
@@ -456,6 +475,8 @@ internal sealed class TrayApp : ApplicationContext
                 _forms.Add(form);
                 await form.LoadAsync(_env, pageFolder, mediaName, _settings);
             }
+            UpdatePausedState(); // apply a saved pause right away
+
         }
         finally
         {
@@ -501,7 +522,7 @@ internal sealed class TrayApp : ApplicationContext
             if (IsZoomed(fg) || rect.Contains(screen.Bounds)) covered = screen.Bounds;
         }
         foreach (var f in _forms)
-            f.SetPaused(covered == f.TargetScreen.Bounds);
+            f.SetPaused(_settings.Paused || covered == f.TargetScreen.Bounds);
     }
 
     private static bool IsShellWindow(IntPtr hwnd)
