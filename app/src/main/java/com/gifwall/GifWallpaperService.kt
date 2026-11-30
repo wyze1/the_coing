@@ -110,6 +110,8 @@ class GifWallpaperService : WallpaperService() {
         private fun checkScreen() {
             val lock = shouldShowLock()
             if (lock != onLock) {
+                log("switch to ${if (lock) "lock" else "home"} picture" +
+                    if (Build.VERSION.SDK_INT >= 34) " (flags=$wallpaperFlags)" else "")
                 onLock = lock
                 load()
                 drawFrame()
@@ -118,6 +120,7 @@ class GifWallpaperService : WallpaperService() {
 
         private val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) = DebugLog.guard(ctx, "screen event") {
+                log("event ${intent?.action?.substringAfterLast('.')}")
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOn = false
@@ -223,6 +226,7 @@ class GifWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             prefs.registerOnSharedPreferenceChangeListener(this)
+            log("engine created (preview=$isPreview)")
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -239,6 +243,7 @@ class GifWallpaperService : WallpaperService() {
         override fun onDestroy() {
             prefs.unregisterOnSharedPreferenceChangeListener(this)
             runCatching { ctx.unregisterReceiver(receiver) }
+            log("engine destroyed")
             release()
             super.onDestroy()
         }
@@ -282,10 +287,12 @@ class GifWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             hasSurface = true
+            log("surface created")
             if (hasContent()) startRenderer()
         }
 
         override fun onVisibilityChanged(isVisible: Boolean) {
+            log("visible=$isVisible")
             visible = isVisible
             if (isVisible) {
                 // If we're being shown, the screen is on (don't wait for the broadcast).
@@ -294,6 +301,11 @@ class GifWallpaperService : WallpaperService() {
                 heal()
             }
             updatePlayback()
+        }
+
+        /** Event log for diagnosing problems on the phone (preview engines are left out). */
+        private fun log(msg: String) {
+            if (!isPreview) DebugLog.add(ctx, "[${hashCode().toString(16).takeLast(4)}${if (onLock) " lock" else ""}] $msg")
         }
 
         private fun hasContent() = isVideo || drawable != null || movie != null
@@ -366,6 +378,7 @@ class GifWallpaperService : WallpaperService() {
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
+            log("surface destroyed")
             visible = false
             hasSurface = false
             releasePlayer()
@@ -377,6 +390,7 @@ class GifWallpaperService : WallpaperService() {
         private fun load() {
             release()
             val (file, fileIsVideo) = Prefs.media(ctx, onLock)
+            log("load ${if (onLock) "lock" else "home"} picture ${file.name} video=$fileIsVideo exists=${file.exists()}")
             mediaFile = file
             if (!file.exists()) return
             speed = Prefs.speed(ctx)
@@ -424,7 +438,9 @@ class GifWallpaperService : WallpaperService() {
         private fun startRenderer(seekMs: Int = 0) {
             releasePlayer()
             if (!onGpu || !hasSurface) return
+            log("start renderer (video=$isVideo, seek=$seekMs, surface valid=${surfaceHolder.surface.isValid})")
             val r = VideoRenderer(surfaceHolder.surface, if (isVideo) mediaFile else null, image = !isVideo)
+            r.log = { log(it) }
             r.onBroken = { onRendererBroken(r) }
             r.setFrameInterval(frameInterval)
             val frame = surfaceHolder.surfaceFrame

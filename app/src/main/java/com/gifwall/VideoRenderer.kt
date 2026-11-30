@@ -42,8 +42,14 @@ class VideoRenderer(
     var onBroken: (() -> Unit)? = null
     private val main = Handler(android.os.Looper.getMainLooper())
 
+    /** Diagnostic messages (set by the engine; goes to the debug log). */
+    var log: ((String) -> Unit)? = null
+    private var firstFrameLogged = false
+    private fun note(msg: String) { val l = log ?: return; main.post { l(msg) } }
+
     private fun markBroken() {
         if (broken) return
+        note("renderer broken")
         broken = true
         main.post { onBroken?.invoke() }
     }
@@ -127,7 +133,7 @@ class VideoRenderer(
                 texMatrix[5] = -1f
                 texMatrix[13] = 1f
             } else initPlayer()
-        }.onFailure { markBroken() }
+        }.onFailure { note("renderer start failed: $it"); markBroken() }
     }
 
     /**
@@ -150,6 +156,7 @@ class VideoRenderer(
                     draw(updateTexture = false)
                 }
             } catch (e: Exception) {
+                note("frame upload failed: $e")
                 markBroken()
             } finally {
                 done()
@@ -263,7 +270,7 @@ class VideoRenderer(
                 if (visible) { it.start(); applySpeed() }
             }
             // The decoder died (Android can reclaim it while the screen is off): rebuild.
-            setOnErrorListener { _, _, _ -> markBroken(); true }
+            setOnErrorListener { _, what, extra -> note("video error $what/$extra"); markBroken(); true }
             prepareAsync()
         }
     }
@@ -346,9 +353,13 @@ class VideoRenderer(
             GLES20.glBindTexture(texTarget, texId)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
-        if (!EGL14.eglSwapBuffers(display, eglSurface)) {
+        if (EGL14.eglSwapBuffers(display, eglSurface)) {
+            if (!firstFrameLogged && hasFrame) { firstFrameLogged = true; note("first frame shown (${videoW}x$videoH)") }
+        } else {
             // The surface or GPU context is gone (e.g. taken back while the screen was off).
-            when (EGL14.eglGetError()) {
+            val err = EGL14.eglGetError()
+            note("eglSwapBuffers failed: 0x${Integer.toHexString(err)}")
+            when (err) {
                 EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW, EGL14.EGL_CONTEXT_LOST,
                 EGL14.EGL_BAD_CONTEXT -> markBroken()
             }
