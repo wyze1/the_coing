@@ -121,6 +121,7 @@ class GifWallpaperService : WallpaperService() {
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         screenOn = true
+                        Updater.maybeCheckInBackground(ctx)
                         checkScreen()
                         updatePlayback()
                     }

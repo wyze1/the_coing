@@ -17,7 +17,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Build
-        run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease
+        run: chmod +x gradlew && ./gradlew --no-daemon assembleRelease -PbuildNumber=${{ github.run_number }}
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk GifWallpaper.apk
       - uses: actions/upload-artifact@v4
@@ -37,6 +37,7 @@ jobs:
           dotnet publish windows/GifWallpaper/GifWallpaper.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:Version=2.6.${{ github.run_number }}
           -o out
       - uses: actions/upload-artifact@v4
         with:
@@ -50,6 +51,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+      - name: Write version.json (read by the apps' auto-update)
+        env:
+          N: ${{ github.run_number }}
+        run: echo "{\"build\": $N, \"versionCode\": $((N + 100))}" > version.json
       - name: Publish to "latest" release
         uses: softprops/action-gh-release@v2
         with:
@@ -62,3 +67,4 @@ jobs:
           files: |
             GifWallpaper.apk
             GifWallpaper.exe
+            version.json

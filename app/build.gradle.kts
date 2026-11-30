@@ -11,7 +11,8 @@ android {
         applicationId = "com.gifwall"
         minSdk = 28
         targetSdk = 35
-        versionCode = 17
+        // CI passes its run number so every published build is newer than the last (auto-update).
+        versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull()?.plus(100) ?: 17
         versionName = "2.6"
     }
 

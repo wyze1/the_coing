@@ -14,6 +14,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _flipH = new() { Text = "Flip horizontally", AutoSize = true };
     private readonly CheckBox _flipV = new() { Text = "Flip vertically", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
+    private readonly CheckBox _autoUpdate = new() { Text = "Update automatically", AutoSize = true };
     private readonly CheckBox _paused = new() { Text = "Paused (show a still frame; middle-click the tray icon to toggle)", AutoSize = true };
     private readonly CheckBox _invert = new() { Text = "Invert colors (negative)", AutoSize = true };
     private readonly Label _panLabel = new() { AutoSize = true };
@@ -79,6 +80,22 @@ internal sealed class SettingsForm : Form
         AddFullRow(root, choose);
         AddFullRow(root, _paused);
         _paused.CheckedChanged += (_, _) => { if (!_loading) _app.SetPaused(_paused.Checked); };
+
+        // --- Updates
+        AddFullRow(root, Heading("Updates"));
+        var updRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        _autoUpdate.Margin = new Padding(3, 7, 12, 3);
+        _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) _app.SetAutoUpdate(_autoUpdate.Checked); };
+        updRow.Controls.Add(_autoUpdate);
+        var checkNow = new Button { Text = "Check now", AutoSize = true };
+        checkNow.Click += (_, _) => _ = _app.CheckForUpdateAsync(manual: true);
+        updRow.Controls.Add(checkNow);
+        updRow.Controls.Add(new Label
+        {
+            Text = $"Build {Updater.CurrentBuild}", AutoSize = true, ForeColor = SystemColors.GrayText,
+            Margin = new Padding(12, 9, 3, 3),
+        });
+        AddFullRow(root, updRow);
 
         // --- Battery saver
         AddFullRow(root, Heading("Battery saver"));
@@ -306,6 +323,7 @@ internal sealed class SettingsForm : Form
             _startup.Checked = TrayApp.IsStartupEnabled();
             _invert.Checked = s.Invert;
             _paused.Checked = s.Paused;
+            _autoUpdate.Checked = s.AutoUpdate;
             _fpsCap.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.FpsChoices, s.FpsCap));
             _saverMode.SelectedIndex = Math.Clamp(s.SaverMode, 0, Settings.SaverNames.Length - 1);
             _breathe.Checked = s.Breathe;

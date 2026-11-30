@@ -16,6 +16,7 @@ internal sealed class Settings
     public double PanX { get; set; }
     public double PanY { get; set; }
     public bool Paused { get; set; }                   // user pause: show a still frame
+    public bool AutoUpdate { get; set; } = true;
     public int FpsCap { get; set; }                    // 0 = no limit
     public int SaverMode { get; set; } = 1;            // while Energy saver is on: 0 ignore, 1 cap, 2 pause
 

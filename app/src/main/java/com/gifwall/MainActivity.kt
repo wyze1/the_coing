@@ -66,6 +66,8 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.photosButton).setOnClickListener { pickFromGooglePhotos(REQ_PICK) }
         findViewById<Button>(R.id.pickButton).setOnClickListener { pickFile(REQ_PICK) }
         setupBatteryAndLock()
+        setupUpdates()
+        handleIntent(intent)
         findViewById<Button>(R.id.setButton).setOnClickListener { setWallpaper() }
 
         showPreview()
@@ -164,6 +166,116 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    // ---- Updates
+
+    private val updateStatus get() = findViewById<TextView>(R.id.updateStatus)
+    private var updating = false
+
+    private fun setupUpdates() {
+        val sw = findViewById<Switch>(R.id.autoUpdateSwitch)
+        sw.isChecked = Updater.autoEnabled(this)
+        sw.setOnCheckedChangeListener { _, on ->
+            Prefs.get(this).edit().putBoolean(Updater.KEY_AUTO, on).apply()
+            if (on) askForNotifications()
+        }
+        findViewById<Button>(R.id.updateButton).setOnClickListener { checkForUpdate(manual = true) }
+        val v = packageManager.getPackageInfo(packageName, 0).versionName
+        updateStatus.text = "This is version $v (build ${Updater.buildOf(Updater.currentCode(this))})."
+        if (Updater.autoEnabled(this)) {
+            askForNotifications()
+            // On opening the app, check if it's been a few hours.
+            if (System.currentTimeMillis() - Updater.lastCheck(this) > 6 * 3600_000L) checkForUpdate(manual = false)
+        }
+    }
+
+    private fun askForNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 3)
+    }
+
+    private fun checkForUpdate(manual: Boolean, installNow: Boolean = false) {
+        if (updating) return
+        updating = true
+        if (manual) updateStatus.text = "Checking for updates…"
+        Thread {
+            val latest = Updater.latestCode()
+            Updater.markChecked(this)
+            val current = Updater.currentCode(this)
+            runOnUiThread {
+                updating = false
+                when {
+                    latest == null -> if (manual) updateStatus.text = "Couldn't reach GitHub. Try again later."
+                    latest <= current -> if (manual) updateStatus.text =
+                        "You're up to date (build ${Updater.buildOf(current)})."
+                    installNow -> downloadAndInstall(latest)
+                    else -> android.app.AlertDialog.Builder(this)
+                        .setTitle("Update available")
+                        .setMessage(
+                            "Build ${Updater.buildOf(latest)} is out (you have build ${Updater.buildOf(current)}). " +
+                                "Install it now? Your wallpaper and settings stay as they are."
+                        )
+                        .setPositiveButton("Install") { _, _ -> downloadAndInstall(latest) }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun downloadAndInstall(latest: Long) {
+        // Android asks once to allow this app to install updates.
+        if (!packageManager.canRequestPackageInstalls()) {
+            toast("Allow GIF Wallpaper to install updates, then come back and tap Check for updates.")
+            startActivity(
+                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+            )
+            return
+        }
+        updating = true
+        updateStatus.text = "Downloading update…"
+        Thread {
+            val apk = runCatching { Updater.download(this, latest) }.getOrNull()
+            runOnUiThread {
+                updating = false
+                if (apk == null) {
+                    updateStatus.text = "The download didn't work. Try again later."
+                    return@runOnUiThread
+                }
+                updateStatus.text = "Installing…"
+                runCatching { Updater.install(this, apk) }
+                    .onFailure { updateStatus.text = "Couldn't start the installer: ${it.message}" }
+            }
+        }.start()
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        if (intent.getBooleanExtra(Updater.EXTRA_INSTALL, false)) {
+            intent.removeExtra(Updater.EXTRA_INSTALL)
+            checkForUpdate(manual = true, installNow = true)
+        }
+        if (intent.action == Updater.ACTION_INSTALL_RESULT) {
+            intent.action = null
+            when (intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)) {
+                android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    @Suppress("DEPRECATION")
+                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                    if (confirm != null) startActivity(confirm)
+                }
+                android.content.pm.PackageInstaller.STATUS_SUCCESS -> updateStatus.text = "Updated."
+                else -> updateStatus.text = "Update not installed: " +
+                    (intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled")
+            }
+        }
     }
 
     /** Frame rate limit, Power saving behavior and the lock screen picture. */
