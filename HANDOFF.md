@@ -57,7 +57,8 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
   - the Windows behind-icons placement on 24H2
   - Android video rendering and rotation
   - the breathing and swirl look
-- Color cycling isn't animated in the phone's in-app preview, and video previews don't show colors or swirl (the wallpaper itself does).
+- Color cycling isn't animated in the phone's in-app preview, and the video preview (`VideoPreview`, a TextureView) shows colors but not swirl (the wallpaper itself does both).
+- Hue is a true color-wheel rotation around RGB's grey axis (`Hue.hueRows` / page `hueRows`), range ±360°.
 
 ## Ideas not done yet
 - Playlist / rotate wallpapers
