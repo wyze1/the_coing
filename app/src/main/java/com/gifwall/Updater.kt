@@ -24,7 +24,7 @@ object Updater {
     private const val VERSION_URL = BASE + "version.json"
     private const val APK_URL = BASE + "GifWallpaper.apk"
     const val KEY_AUTO = "auto_update"
-    private const val KEY_LAST_CHECK = "update_last_check"
+    const val KEY_LAST_CHECK = "update_last_check"
     const val EXTRA_INSTALL = "install_update"
     private const val CHANNEL = "updates"
 
@@ -119,10 +119,13 @@ object Updater {
         p.edit().putLong(KEY_LAST_CHECK, now).apply()
         val app = ctx.applicationContext
         Thread {
-            val latest = latestCode() ?: return@Thread
-            if (latest <= currentCode(app)) return@Thread
-            download(app, latest) ?: return@Thread
-            notifyReady(app, latest)
+            // Never let a network or storage problem take the wallpaper down with it.
+            DebugLog.guard(app, "update check") {
+                val latest = latestCode() ?: return@guard
+                if (latest <= currentCode(app)) return@guard
+                download(app, latest) ?: return@guard
+                notifyReady(app, latest)
+            }
         }.start()
     }
 

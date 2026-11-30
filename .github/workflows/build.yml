@@ -37,7 +37,7 @@ jobs:
           dotnet publish windows/GifWallpaper/GifWallpaper.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
-          -p:Version=2.8.${{ github.run_number }}
+          -p:Version=2.9.${{ github.run_number }}
           -o out
       - uses: actions/upload-artifact@v4
         with:

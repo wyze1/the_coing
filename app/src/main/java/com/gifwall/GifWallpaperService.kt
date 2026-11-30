@@ -29,6 +29,11 @@ import kotlin.math.roundToInt
 
 class GifWallpaperService : WallpaperService() {
 
+    override fun onCreate() {
+        super.onCreate()
+        DebugLog.installCrashLogger(this)
+    }
+
     override fun onCreateEngine(): Engine = GifEngine()
 
     inner class GifEngine : Engine(),
@@ -112,7 +117,7 @@ class GifWallpaperService : WallpaperService() {
         }
 
         private val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
+            override fun onReceive(c: Context?, intent: Intent?) = DebugLog.guard(ctx, "screen event") {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOn = false
@@ -123,6 +128,7 @@ class GifWallpaperService : WallpaperService() {
                         screenOn = true
                         Updater.maybeCheckInBackground(ctx)
                         checkScreen()
+                        if (visible) heal()
                         updatePlayback()
                     }
                     Intent.ACTION_USER_PRESENT -> checkScreen() // unlocked: back to the home picture
@@ -131,6 +137,7 @@ class GifWallpaperService : WallpaperService() {
                         applyFrameRate()
                         updatePlayback()
                     }
+                    else -> {}
                 }
             }
         }
@@ -158,7 +165,8 @@ class GifWallpaperService : WallpaperService() {
 
         /** Applies the color settings (at this moment, for cycling) to whatever draws the picture. */
         private fun applyColor() {
-            val f = ColorFx.filter(colorCfg, clock())
+            // On the GPU path the renderer's shader does the colors; frames are handed over plain.
+            val f = if (onGpu) null else ColorFx.filter(colorCfg, clock())
             settingFilter = true // setting a filter makes the drawable ask for a redraw; skip that
             try {
                 drawable?.colorFilter = f
@@ -169,7 +177,7 @@ class GifWallpaperService : WallpaperService() {
         }
         private val breathTick = object : Runnable {
             override fun run() {
-                if (!playing || !needsTick() || isVideo) return
+                if (!playing || !needsTick() || onGpu) return
                 if (colorCfg.cycling) applyColor()
                 if (movie == null) drawFrame() // the Movie path already redraws on its own timer
                 handler.postDelayed(this, max(33L, frameInterval))
@@ -178,7 +186,7 @@ class GifWallpaperService : WallpaperService() {
 
         private fun startBreathTick() {
             handler.removeCallbacks(breathTick)
-            if (playing && needsTick() && !isVideo) handler.post(breathTick)
+            if (playing && needsTick() && !onGpu) handler.post(breathTick)
         }
 
         private val movieTick = object : Runnable {
@@ -188,9 +196,23 @@ class GifWallpaperService : WallpaperService() {
             }
         }
 
-        // Videos (OpenGL, so they can be zoomed/fitted).
+        // GPU renderer (OpenGL) for videos and, unless it failed on this phone, for GIFs too.
         private var video: VideoRenderer? = null
         private var isVideo = false
+        private var gpuFailed = false
+        /** Whether pictures go through the GPU renderer (videos always do). */
+        private val onGpu get() = isVideo || !gpuFailed
+        private val restartTimes = ArrayDeque<Long>()
+
+        // GPU path for GIFs: each new frame is drawn at its own size into one of two bitmaps and
+        // handed to the renderer, which scales it to the screen and applies all the effects.
+        private val frames = arrayOfNulls<android.graphics.Bitmap>(2)
+        private val frameBusy = arrayOf(
+            java.util.concurrent.atomic.AtomicBoolean(false), java.util.concurrent.atomic.AtomicBoolean(false),
+        )
+        private var frameIdx = 0
+        private var frameDirty = true
+        private val framePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 
         private var hasSurface = false
         private var visible = false
@@ -222,7 +244,8 @@ class GifWallpaperService : WallpaperService() {
         }
 
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
-            if (key == Prefs.KEY_DOUBLE_TAP_PAUSE) return
+            // Settings that don't change the picture: never reload for these.
+            if (key == Prefs.KEY_DOUBLE_TAP_PAUSE || key == Updater.KEY_AUTO || key == Updater.KEY_LAST_CHECK) return
             if (key == Prefs.KEY_FPS_CAP || key == Prefs.KEY_SAVER_MODE) {
                 applyFrameRate()
                 updatePlayback()
@@ -259,16 +282,35 @@ class GifWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             hasSurface = true
-            if (isVideo) startVideo()
+            if (hasContent()) startRenderer()
         }
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
             if (isVisible) {
-                screenOn = power.isInteractive
+                // If we're being shown, the screen is on (don't wait for the broadcast).
+                screenOn = true
                 checkScreen()
+                heal()
             }
             updatePlayback()
+        }
+
+        private fun hasContent() = isVideo || drawable != null || movie != null
+
+        /**
+         * Make sure the picture is really there: reload if it was lost, rebuild the GPU renderer if
+         * it stopped working (Android may take the decoder or GPU surface back while hidden).
+         */
+        private fun heal() = DebugLog.guard(ctx, "heal") {
+            if (!hasContent()) {
+                if (mediaFile.exists()) { DebugLog.add(ctx, "heal: content missing, reloading"); load() }
+                return@guard
+            }
+            if (!hasSurface || !onGpu) return@guard
+            val r = video
+            if (r == null) { DebugLog.add(ctx, "heal: renderer missing, starting"); startRenderer() }
+            else if (r.broken) { DebugLog.add(ctx, "heal: renderer broken, rebuilding"); restartRenderer() }
         }
 
         /** Start or stop everything that moves, from [visible] and [paused]. */
@@ -342,20 +384,21 @@ class GifWallpaperService : WallpaperService() {
             swirl = Swirl.config(ctx)
             colorCfg = ColorFx.config(ctx)
             isVideo = fileIsVideo
+            frameDirty = true
             if (isVideo) {
-                if (hasSurface) startVideo()
+                if (hasSurface) startRenderer()
                 return
             }
 
             if (speed != 1f) {
-                colorCfg = ColorFx.config(ctx)
-                applyColor()
                 movie = runCatching { Movie.decodeFile(file.path) }.getOrNull()
                     ?.takeIf { it.duration() > 0 && it.width() > 0 }
                 if (movie != null) {
                     movieTime = 0.0
                     lastTick = SystemClock.uptimeMillis()
                     updateBounds()
+                    applyColor()
+                    if (onGpu && hasSurface) startRenderer()
                     if (playing) handler.post(movieTick)
                     return
                 }
@@ -364,31 +407,106 @@ class GifWallpaperService : WallpaperService() {
 
             drawable = runCatching {
                 ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
-            }.getOrNull()?.also { d ->
+            }.onFailure { DebugLog.add(ctx, "decode failed: $it") }.getOrNull()?.also { d ->
                 d.callback = this
-                d.colorFilter = ColorFx.filter(colorCfg, clock())
+                d.colorFilter = if (onGpu) null else ColorFx.filter(colorCfg, clock())
                 (d as? AnimatedImageDrawable)?.let {
                     it.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
                     if (playing) it.start()
                 }
             }
             updateBounds()
+            if (onGpu && hasSurface && drawable != null) startRenderer()
             startBreathTick()
         }
 
-        private fun startVideo() {
+        /** Starts the GPU renderer for the current picture or video (replacing any old one). */
+        private fun startRenderer(seekMs: Int = 0) {
             releasePlayer()
-            val r = VideoRenderer(surfaceHolder.surface, mediaFile)
+            if (!onGpu || !hasSurface) return
+            val r = VideoRenderer(surfaceHolder.surface, if (isVideo) mediaFile else null, image = !isVideo)
+            r.onBroken = { onRendererBroken(r) }
             r.setFrameInterval(frameInterval)
             val frame = surfaceHolder.surfaceFrame
             r.start(
                 if (surfaceW > 0) surfaceW else frame.width(),
                 if (surfaceH > 0) surfaceH else frame.height(),
-                speed,
+                speed, seekMs,
             )
             video = r
+            frameDirty = true
             applyLook()
             if (playing) r.setVisible(true)
+            drawFrame()
+        }
+
+        /** Rebuild the renderer, continuing a video from where it was. */
+        private fun restartRenderer() {
+            val pos = video?.positionMs() ?: 0
+            startRenderer(pos)
+        }
+
+        private fun onRendererBroken(r: VideoRenderer) {
+            if (r !== video) return // an old renderer
+            DebugLog.add(ctx, "renderer stopped working (video=$isVideo)")
+            val now = SystemClock.uptimeMillis()
+            restartTimes.addLast(now)
+            while (restartTimes.isNotEmpty() && now - restartTimes.first() > 60_000) restartTimes.removeFirst()
+            if (restartTimes.size > 3) {
+                // Keeps failing: for GIFs fall back to drawing without the GPU.
+                if (!isVideo) {
+                    DebugLog.add(ctx, "GPU keeps failing; switching GIFs to CPU drawing")
+                    gpuFailed = true
+                    releasePlayer()
+                    load()
+                    drawFrame()
+                }
+                return
+            }
+            if (visible && hasSurface) restartRenderer() else releasePlayer() // rebuilt by heal() when shown
+        }
+
+        /** GPU path for GIFs: draw the current frame (if it changed) and hand it to the renderer. */
+        private fun submitImageFrame(r: VideoRenderer) {
+            val m = movie
+            if (m != null) { advanceMovie(m); frameDirty = true }
+            if (!frameDirty) return
+            val d = drawable
+            val srcW = m?.width() ?: d?.intrinsicWidth?.takeIf { it > 0 } ?: surfaceW
+            val srcH = m?.height() ?: d?.intrinsicHeight?.takeIf { it > 0 } ?: surfaceH
+            if (srcW <= 0 || srcH <= 0 || (m == null && d == null)) return
+            val i = when {
+                !frameBusy[frameIdx].get() -> frameIdx
+                !frameBusy[1 - frameIdx].get() -> 1 - frameIdx
+                else -> return // both still being copied to the GPU; try again when one is free
+            }
+            val k = min(1f, MAX_FRAME / max(srcW, srcH))
+            val bw = max(1, (srcW * k).roundToInt())
+            val bh = max(1, (srcH * k).roundToInt())
+            var bmp = frames[i]
+            if (bmp == null || bmp.width != bw || bmp.height != bh) {
+                bmp?.recycle()
+                bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888)
+                frames[i] = bmp
+            }
+            bmp!!.eraseColor(Color.TRANSPARENT)
+            val c = Canvas(bmp)
+            if (m != null) {
+                c.scale(bw.toFloat() / srcW, bh.toFloat() / srcH)
+                m.draw(c, 0f, 0f, framePaint)
+            } else {
+                val saved = android.graphics.Rect(d!!.bounds)
+                d.setBounds(0, 0, bw, bh)
+                d.draw(c) // for an animated GIF this also schedules its next frame
+                d.bounds = saved
+            }
+            frameDirty = false
+            frameIdx = 1 - i
+            frameBusy[i].set(true)
+            r.submitFrame(bmp) {
+                frameBusy[i].set(false)
+                handler.post { if (frameDirty && visible) drawFrame() }
+            }
         }
 
         private fun releasePlayer() {
@@ -438,7 +556,14 @@ class GifWallpaperService : WallpaperService() {
         private fun drawFrame() {
             // While a video is attached, OpenGL owns the surface.
             if (drawPending) { handler.removeCallbacks(pendingDraw); drawPending = false }
-            if (!visible || isVideo) return
+            if (!visible) return
+            val r = video
+            if (r != null) {
+                lastDrawAt = SystemClock.uptimeMillis()
+                if (!isVideo) DebugLog.guard(ctx, "frame") { submitImageFrame(r) }
+                return
+            }
+            if (onGpu) return // the renderer is starting (or will be rebuilt when shown)
             lastDrawAt = SystemClock.uptimeMillis()
             val holder = surfaceHolder
             val canvas = try { holder.lockCanvas() } catch (e: Exception) { null } ?: return
@@ -580,7 +705,10 @@ class GifWallpaperService : WallpaperService() {
 
         // Drawable.Callback — the animated drawable asks us to redraw on each new frame.
         override fun invalidateDrawable(who: Drawable) {
-            if (who === drawable && !settingFilter) requestDraw()
+            if (who === drawable && !settingFilter) {
+                frameDirty = true
+                requestDraw()
+            }
         }
 
         override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
@@ -594,5 +722,6 @@ class GifWallpaperService : WallpaperService() {
 
     private companion object {
         const val DOUBLE_TAP_MS = 400L
+        const val MAX_FRAME = 2048f // largest GIF frame side sent to the GPU
     }
 }

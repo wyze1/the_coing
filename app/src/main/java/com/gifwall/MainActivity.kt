@@ -28,6 +28,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugLog.installCrashLogger(this)
         setContentView(R.layout.activity_main)
         preview = findViewById(R.id.preview)
         videoPreview = findViewById(R.id.videoPreview)
@@ -191,6 +192,7 @@ class MainActivity : Activity() {
             if (on) askForNotifications()
         }
         findViewById<Button>(R.id.updateButton).setOnClickListener { checkForUpdate(manual = true) }
+        findViewById<Button>(R.id.shareLogButton).setOnClickListener { shareDebugLog() }
         val v = packageManager.getPackageInfo(packageName, 0).versionName
         updateStatus.text = "This is version $v (build ${Updater.buildOf(Updater.currentCode(this))})."
         if (Updater.autoEnabled(this)) {
@@ -198,6 +200,20 @@ class MainActivity : Activity() {
             // On opening the app, check if it's been a few hours.
             if (System.currentTimeMillis() - Updater.lastCheck(this) > 6 * 3600_000L) checkForUpdate(manual = false)
         }
+    }
+
+    /** Sends the debug log as text (e.g. paste it into a chat) to help find problems. */
+    private fun shareDebugLog() {
+        val v = packageManager.getPackageInfo(packageName, 0).versionName
+        val header = "GIF Wallpaper $v (build ${Updater.buildOf(Updater.currentCode(this))}), " +
+            "Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n" +
+            "Wallpaper: ${if (Prefs.isVideo(this)) "video" else "GIF/image"}, " +
+            "lock screen picture: ${Prefs.lockSeparate(this)}\n\n"
+        val log = DebugLog.read(this).ifBlank { "(no errors logged)" }
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "GIF Wallpaper debug log")
+            .putExtra(Intent.EXTRA_TEXT, header + log.takeLast(60_000))
+        startActivity(Intent.createChooser(send, "Share debug log"))
     }
 
     private fun askForNotifications() {
