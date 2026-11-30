@@ -51,12 +51,24 @@ check() { # name expect
 
 set_wallpaper() { # tag
   adb shell am force-stop $PKG
+  if [ -f setwp.dex ] && adb root >/dev/null 2>&1 && sleep 3 && adb wait-for-device; then
+    adb push setwp.dex /data/local/tmp/setwp.dex >/dev/null
+    adb shell "CLASSPATH=/data/local/tmp/setwp.dex app_process / SetWp $PKG/.GifWallpaperService" 2>&1 | sed 's/^/   setwp: /'
+    sleep 5
+    adb shell dumpsys wallpaper > "$OUT/dumpsys-wallpaper-$1.txt"
+    if grep -q "$PKG" "$OUT/dumpsys-wallpaper-$1.txt"; then
+      adb shell input keyevent KEYCODE_HOME; sleep 4
+      say "$1: wallpaper set (direct)"; return
+    fi
+    echo "   direct set didn't take; trying the picker"
+  fi
   adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER \
     --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT $PKG/.GifWallpaperService >/dev/null
   for i in $(seq 1 10); do
     sleep 3
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
     adb pull /sdcard/ui.xml "$OUT/ui-$1-$i.xml" >/dev/null 2>&1
+    echo "   screen: $(python3 texts.py "$OUT/ui-$1-$i.xml")"
     focus=$(adb shell dumpsys window | grep -m1 mCurrentFocus)
     target=$(python3 tap.py "$OUT/ui-$1-$i.xml")
     if [ -n "$target" ]; then
@@ -95,7 +107,10 @@ app_switch() { # tag expect
   check "$1-4-home-after-app-switch" "$2"
 }
 
-pull_log() { adb shell run-as $PKG cat files/debug.log > "$OUT/$1-debug.log" 2>/dev/null; }
+pull_log() {
+  adb shell run-as $PKG cat files/debug.log > "$OUT/$1-debug.log" 2>/dev/null
+  echo "--- app debug log ($1) ---"; cat "$OUT/$1-debug.log"; echo "--- end log ---"
+}
 clear_log() { adb shell run-as $PKG rm -f files/debug.log; }
 
 scenario() { # tag prefs_xml home_expect lock_expect
@@ -130,4 +145,6 @@ scenario D-video '    <string name="type">video</string>' video video
 
 say "failures: $FAILS"
 adb logcat -d -t 3000 > "$OUT/logcat.txt" 2>/dev/null
+echo "--- logcat (gifwall / errors) ---"
+grep -iE "gifwall|FATAL|AndroidRuntime|WallpaperService|EGL" "$OUT/logcat.txt" | tail -150
 exit 0 # results are judged from results.txt; the job uploads everything
