@@ -106,6 +106,23 @@ class GifWallpaperService : WallpaperService() {
             return !screenOn || ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         }
 
+        // While the lock screen picture is up, watch for the unlock ourselves: the "user present"
+        // broadcast doesn't always come (seen on the emulator), which left the lock picture on
+        // the home screen. Only runs while the lock picture is visible, so it costs ~nothing.
+        private val unlockHandler = Handler(Looper.getMainLooper())
+        private val unlockWatch = object : Runnable {
+            override fun run() {
+                if (!visible || !onLock) return
+                DebugLog.guard(ctx, "unlock check") { checkScreen() }
+                if (visible && onLock) unlockHandler.postDelayed(this, 250)
+            }
+        }
+
+        private fun watchForUnlock() {
+            unlockHandler.removeCallbacks(unlockWatch)
+            if (visible && onLock && screenOn) unlockHandler.postDelayed(unlockWatch, 250)
+        }
+
         /** Switch to the lock or home picture if that changed. */
         private fun checkScreen() {
             val lock = shouldShowLock()
@@ -133,6 +150,7 @@ class GifWallpaperService : WallpaperService() {
                         checkScreen()
                         if (visible) heal()
                         updatePlayback()
+                        watchForUnlock()
                     }
                     Intent.ACTION_USER_PRESENT -> checkScreen() // unlocked: back to the home picture
                     PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
@@ -246,6 +264,7 @@ class GifWallpaperService : WallpaperService() {
         override fun onDestroy() {
             prefs.unregisterOnSharedPreferenceChangeListener(this)
             runCatching { ctx.unregisterReceiver(receiver) }
+            unlockHandler.removeCallbacksAndMessages(null)
             log("engine destroyed")
             release()
             super.onDestroy()
@@ -304,6 +323,7 @@ class GifWallpaperService : WallpaperService() {
                 heal()
             }
             updatePlayback()
+            if (isVisible) watchForUnlock() else unlockHandler.removeCallbacks(unlockWatch)
         }
 
         /** Event log for diagnosing problems on the phone (preview engines are left out). */
