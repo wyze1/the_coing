@@ -60,7 +60,7 @@ class VideoRenderer(private val output: Surface, private val file: File) {
         override fun run() {
             if (!visible || !needsTick()) return
             draw(updateTexture = false)
-            h.postDelayed(this, 16)
+            h.postDelayed(this, max(16L, frameInterval))
         }
     }
 
@@ -122,6 +122,12 @@ class VideoRenderer(private val output: Surface, private val file: File) {
         this.panX = panX; this.panY = panY
         draw(updateTexture = false)
     }
+
+    // Frame rate limit: at most one drawn frame per this many ms (0 = no limit).
+    private var frameInterval = 0L
+    private var lastDrawAt = 0L
+
+    fun setFrameInterval(ms: Long) = h.post { frameInterval = ms }
 
     fun setSpeed(speed: Float) = h.post {
         this.speed = speed
@@ -208,6 +214,10 @@ class VideoRenderer(private val output: Surface, private val file: File) {
             runCatching { st.updateTexImage(); st.getTransformMatrix(texMatrix) }
             hasFrame = true
         }
+        // Over the frame rate limit: keep the newest video frame but skip drawing it this time.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (updateTexture && frameInterval > 0 && now - lastDrawAt < frameInterval) return
+        lastDrawAt = now
         GLES20.glViewport(0, 0, viewW, viewH)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)

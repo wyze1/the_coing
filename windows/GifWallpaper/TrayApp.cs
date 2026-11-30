@@ -159,7 +159,20 @@ internal sealed class TrayApp : ApplicationContext
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Middle) SetPaused(!_settings.Paused); };
         UpdateTrayText();
 
-        _watcher = new ExplorerWatcher(() => _ = RebuildAsync());
+        _watcher = new ExplorerWatcher(() => _ = RebuildAsync(), UpdatePausedState);
+        // Stop completely while the PC is locked, and follow Windows' Energy saver.
+        SystemEvents.SessionSwitch += (_, e) =>
+        {
+            if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect) _locked = true;
+            else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect) _locked = false;
+            UpdatePausedState();
+        };
+        try
+        {
+            global::Windows.System.Power.PowerManager.EnergySaverStatusChanged += (_, _) =>
+                _ui.BeginInvoke(new Action(() => { UpdatePausedState(); ApplyFrameRate(); }));
+        }
+        catch { } // not available on this edition of Windows
         SystemEvents.DisplaySettingsChanged += (_, _) => _ = RebuildAsync();
         _coverTimer.Tick += (_, _) => UpdatePausedState();
         _coverTimer.Start();
@@ -205,6 +218,44 @@ internal sealed class TrayApp : ApplicationContext
         _settings.Save();
         _invertItem.Checked = _settings.Invert;
         foreach (var f in _forms) f.SetColor(_settings);
+    }
+
+    private bool _locked;
+
+    private static bool EnergySaverOn()
+    {
+        try { return global::Windows.System.Power.PowerManager.EnergySaverStatus == global::Windows.System.Power.EnergySaverStatus.On; }
+        catch { return false; }
+    }
+
+    /// <summary>Frame rate limit for the page right now (0 = none), including Energy saver.</summary>
+    internal int EffectiveFps()
+    {
+        int fps = Math.Max(0, _settings.FpsCap);
+        if (_settings.SaverMode == 1 && EnergySaverOn())
+            fps = fps == 0 ? Settings.SaverFps : Math.Min(fps, Settings.SaverFps);
+        return fps;
+    }
+
+    private void ApplyFrameRate()
+    {
+        int fps = EffectiveFps();
+        foreach (var f in _forms) f.SetFps(fps);
+    }
+
+    internal void SetFpsCap(int fps)
+    {
+        _settings.FpsCap = fps;
+        _settings.Save();
+        ApplyFrameRate();
+    }
+
+    internal void SetSaverMode(int mode)
+    {
+        _settings.SaverMode = mode;
+        _settings.Save();
+        ApplyFrameRate();
+        UpdatePausedState();
     }
 
     /// <summary>Pause or resume the wallpaper on every monitor (a still frame stays up).</summary>
@@ -473,7 +524,7 @@ internal sealed class TrayApp : ApplicationContext
                 form.Show();
                 Desktop.Place(form.Handle, screen.Bounds);
                 _forms.Add(form);
-                await form.LoadAsync(_env, pageFolder, mediaName, _settings);
+                await form.LoadAsync(_env, pageFolder, mediaName, _settings, EffectiveFps());
             }
             UpdatePausedState(); // apply a saved pause right away
 
@@ -521,8 +572,11 @@ internal sealed class TrayApp : ApplicationContext
             var screen = Screen.FromHandle(fg);
             if (IsZoomed(fg) || rect.Contains(screen.Bounds)) covered = screen.Bounds;
         }
+        // Nothing to see while locked, with the display off, or paused by the user / Energy saver.
+        bool hidden = _settings.Paused || _locked || !_watcher.DisplayOn ||
+                      (_settings.SaverMode == 2 && EnergySaverOn());
         foreach (var f in _forms)
-            f.SetPaused(_settings.Paused || covered == f.TargetScreen.Bounds);
+            f.SetPaused(hidden || covered == f.TargetScreen.Bounds);
     }
 
     private static bool IsShellWindow(IntPtr hwnd)
@@ -556,23 +610,45 @@ internal sealed class TrayApp : ApplicationContext
     private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder sb, int max);
 }
 
-/// <summary>Hidden window that notices when Explorer restarts, so the wallpaper can re-attach.</summary>
+/// <summary>
+/// Hidden window that notices when Explorer restarts (so the wallpaper can re-attach) and when
+/// the display turns off or on (so the wallpaper stops while nobody can see it).
+/// </summary>
 internal sealed class ExplorerWatcher : NativeWindow
 {
     private static readonly int TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
-    private readonly Action _onRestart;
+    private static Guid ConsoleDisplayState = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
+    private readonly Action _onRestart, _onDisplay;
 
-    public ExplorerWatcher(Action onRestart)
+    public bool DisplayOn { get; private set; } = true;
+
+    public ExplorerWatcher(Action onRestart, Action onDisplay)
     {
         _onRestart = onRestart;
+        _onDisplay = onDisplay;
         CreateHandle(new CreateParams());
+        RegisterPowerSettingNotification(Handle, ref ConsoleDisplayState, 0 /*DEVICE_NOTIFY_WINDOW_HANDLE*/);
     }
 
     protected override void WndProc(ref Message m)
     {
+        const int WM_POWERBROADCAST = 0x0218, PBT_POWERSETTINGCHANGE = 0x8013;
         if (m.Msg == TaskbarCreated) _onRestart();
+        else if (m.Msg == WM_POWERBROADCAST && (int)m.WParam == PBT_POWERSETTINGCHANGE && m.LParam != IntPtr.Zero)
+        {
+            // POWERBROADCAST_SETTING: GUID, DWORD length, then the data (0 off, 1 on, 2 dimmed).
+            var guid = Marshal.PtrToStructure<Guid>(m.LParam);
+            if (guid == ConsoleDisplayState)
+            {
+                DisplayOn = Marshal.ReadInt32(m.LParam, 20) != 0;
+                _onDisplay();
+            }
+        }
         base.WndProc(ref m);
     }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid powerSettingGuid, int flags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegisterWindowMessage(string msg);

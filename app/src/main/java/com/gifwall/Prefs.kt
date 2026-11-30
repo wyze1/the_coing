@@ -41,6 +41,17 @@ object Prefs {
     const val KEY_SWIRL_PERIOD = "swirl_period"
     const val KEY_DOUBLE_TAP_PAUSE = "double_tap_pause"
     const val KEY_PAUSED = "paused"
+    const val KEY_LOCK_SEPARATE = "lock_separate"
+    const val KEY_LOCK_TYPE = "lock_type"
+    const val KEY_FPS_CAP = "fps_cap"        // 0 = no limit
+    const val KEY_SAVER_MODE = "saver_mode"  // what to do while the phone's Power saving is on
+    const val SAVER_IGNORE = 0
+    const val SAVER_CAP = 1
+    const val SAVER_PAUSE = 2
+    const val SAVER_FPS = 15
+    val FPS_CHOICES = intArrayOf(0, 60, 30, 24, 15, 10, 5)
+    val FPS_NAMES = FPS_CHOICES.map { if (it == 0) "No limit" else "$it fps" }
+    val SAVER_NAMES = listOf("Keep playing normally", "Limit to $SAVER_FPS fps", "Pause (still frame)")
     fun keyPointX(i: Int) = "point${i + 1}_x"
     fun keyPointY(i: Int) = "point${i + 1}_y"
 
@@ -69,6 +80,20 @@ object Prefs {
         get(context).getString(KEY_TYPE, TYPE_IMAGE) ?: TYPE_IMAGE
 
     fun isVideo(context: Context) = type(context) == TYPE_VIDEO
+
+    /** The lock screen's own picture, used when [lockSeparate] is on. */
+    fun lockMediaFile(context: Context): File = File(context.filesDir, "wallpaper_lock.bin")
+    fun lockSeparate(context: Context) = get(context).getBoolean(KEY_LOCK_SEPARATE, false)
+    fun lockIsVideo(context: Context) = get(context).getString(KEY_LOCK_TYPE, TYPE_IMAGE) == TYPE_VIDEO
+
+    /** The file (and whether it's a video) to show on the lock screen or the home screen. */
+    fun media(context: Context, lock: Boolean): Pair<File, Boolean> =
+        if (lock && lockSeparate(context) && lockMediaFile(context).exists())
+            lockMediaFile(context) to lockIsVideo(context)
+        else mediaFile(context) to isVideo(context)
+
+    fun fpsCap(context: Context) = get(context).getInt(KEY_FPS_CAP, 0).coerceAtLeast(0)
+    fun saverMode(context: Context) = get(context).getInt(KEY_SAVER_MODE, SAVER_CAP)
 
     fun scale(context: Context): String =
         get(context).getString(KEY_SCALE, SCALE_FILL) ?: SCALE_FILL

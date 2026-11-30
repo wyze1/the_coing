@@ -1,6 +1,14 @@
 package com.gifwall
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.Build
+import android.os.PowerManager
+import java.io.File
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
@@ -49,7 +57,87 @@ class GifWallpaperService : WallpaperService() {
 
         // Paused (double-tap or the app's switch): show a still frame, stop all animation.
         private var paused = Prefs.paused(this@GifWallpaperService)
-        private val playing get() = visible && !paused
+        private val power = ctx.getSystemService(PowerManager::class.java)
+        private var screenOn = power.isInteractive
+        private var powerSave = power.isPowerSaveMode
+        private val saverPaused get() = powerSave && Prefs.saverMode(ctx) == Prefs.SAVER_PAUSE
+
+        /** Animating only while seen: screen on, wallpaper showing, not paused by the user or saver. */
+        private val playing get() = visible && screenOn && !paused && !saverPaused
+
+        /** Smallest time between drawn frames (0 = no limit), from the cap and Power saving. */
+        private fun frameIntervalMs(): Long {
+            var fps = Prefs.fpsCap(ctx)
+            if (powerSave && Prefs.saverMode(ctx) == Prefs.SAVER_CAP) {
+                fps = if (fps == 0) Prefs.SAVER_FPS else min(fps, Prefs.SAVER_FPS)
+            }
+            return if (fps <= 0) 0L else 1000L / fps
+        }
+        private var frameInterval = 0L
+        private var lastDrawAt = 0L
+        private var drawPending = false
+        private val pendingDraw = Runnable { drawPending = false; drawFrame() }
+
+        /** A redraw request from the animation, held back to respect the frame rate limit. */
+        private fun requestDraw() {
+            val wait = lastDrawAt + frameInterval - SystemClock.uptimeMillis()
+            if (frameInterval == 0L || wait <= 0) { drawFrame(); return }
+            if (!drawPending) { drawPending = true; handler.postDelayed(pendingDraw, wait) }
+        }
+
+        // Lock screen vs home screen: which picture this engine is showing right now.
+        private var onLock = false
+        private var mediaFile: File = Prefs.mediaFile(this@GifWallpaperService)
+
+        private fun shouldShowLock(): Boolean {
+            if (!Prefs.lockSeparate(ctx)) return false
+            if (Build.VERSION.SDK_INT >= 34) {
+                // Android 14+ says which screen(s) this engine draws for.
+                val f = wallpaperFlags
+                if (f == WallpaperManager.FLAG_LOCK) return true
+                if (f == WallpaperManager.FLAG_SYSTEM) return false
+            }
+            // One engine for both screens: go by whether the lock screen is up (or about to be).
+            return !screenOn || ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        }
+
+        /** Switch to the lock or home picture if that changed. */
+        private fun checkScreen() {
+            val lock = shouldShowLock()
+            if (lock != onLock) {
+                onLock = lock
+                load()
+                drawFrame()
+            }
+        }
+
+        private val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenOn = false
+                        updatePlayback()
+                        checkScreen() // get the lock screen picture ready while the screen is dark
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenOn = true
+                        checkScreen()
+                        updatePlayback()
+                    }
+                    Intent.ACTION_USER_PRESENT -> checkScreen() // unlocked: back to the home picture
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                        powerSave = power.isPowerSaveMode
+                        applyFrameRate()
+                        updatePlayback()
+                    }
+                }
+            }
+        }
+
+        private fun applyFrameRate() {
+            frameInterval = frameIntervalMs()
+            video?.setFrameInterval(frameInterval)
+        }
 
         // Animation clock that stands still while not playing, so breathing / swirl / color
         // cycling carry on from the same spot instead of jumping.
@@ -83,7 +171,7 @@ class GifWallpaperService : WallpaperService() {
                 if (!playing || !needsTick() || isVideo) return
                 if (colorCfg.cycling) applyColor()
                 if (movie == null) drawFrame() // the Movie path already redraws on its own timer
-                handler.postDelayed(this, 33)
+                handler.postDelayed(this, max(33L, frameInterval))
             }
         }
 
@@ -95,7 +183,7 @@ class GifWallpaperService : WallpaperService() {
         private val movieTick = object : Runnable {
             override fun run() {
                 drawFrame()
-                if (playing && movie != null) handler.postDelayed(this, 20)
+                if (playing && movie != null) handler.postDelayed(this, max(20L, frameInterval))
             }
         }
 
@@ -112,17 +200,39 @@ class GifWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             prefs.registerOnSharedPreferenceChangeListener(this)
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else ctx.registerReceiver(receiver, filter)
+            frameInterval = frameIntervalMs()
+            onLock = shouldShowLock()
             load()
         }
 
         override fun onDestroy() {
             prefs.unregisterOnSharedPreferenceChangeListener(this)
+            runCatching { ctx.unregisterReceiver(receiver) }
             release()
             super.onDestroy()
         }
 
         override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
             if (key == Prefs.KEY_DOUBLE_TAP_PAUSE) return
+            if (key == Prefs.KEY_FPS_CAP || key == Prefs.KEY_SAVER_MODE) {
+                applyFrameRate()
+                updatePlayback()
+                return
+            }
+            if (key == Prefs.KEY_LOCK_SEPARATE) {
+                onLock = shouldShowLock()
+                load()
+                drawFrame()
+                return
+            }
             if (key == Prefs.KEY_PAUSED) {
                 paused = Prefs.paused(ctx)
                 updatePlayback()
@@ -153,6 +263,10 @@ class GifWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
+            if (isVisible) {
+                screenOn = power.isInteractive
+                checkScreen()
+            }
             updatePlayback()
         }
 
@@ -219,13 +333,14 @@ class GifWallpaperService : WallpaperService() {
 
         private fun load() {
             release()
-            val file = Prefs.mediaFile(ctx)
+            val (file, fileIsVideo) = Prefs.media(ctx, onLock)
+            mediaFile = file
             if (!file.exists()) return
             speed = Prefs.speed(ctx)
             breath = Breath.config(ctx)
             swirl = Swirl.config(ctx)
             colorCfg = ColorFx.config(ctx)
-            isVideo = Prefs.isVideo(ctx)
+            isVideo = fileIsVideo
             if (isVideo) {
                 if (hasSurface) startVideo()
                 return
@@ -262,7 +377,8 @@ class GifWallpaperService : WallpaperService() {
 
         private fun startVideo() {
             releasePlayer()
-            val r = VideoRenderer(surfaceHolder.surface, Prefs.mediaFile(ctx))
+            val r = VideoRenderer(surfaceHolder.surface, mediaFile)
+            r.setFrameInterval(frameInterval)
             val frame = surfaceHolder.surfaceFrame
             r.start(
                 if (surfaceW > 0) surfaceW else frame.width(),
@@ -320,7 +436,9 @@ class GifWallpaperService : WallpaperService() {
 
         private fun drawFrame() {
             // While a video is attached, OpenGL owns the surface.
+            if (drawPending) { handler.removeCallbacks(pendingDraw); drawPending = false }
             if (!visible || isVideo) return
+            lastDrawAt = SystemClock.uptimeMillis()
             val holder = surfaceHolder
             val canvas = try { holder.lockCanvas() } catch (e: Exception) { null } ?: return
             try {
@@ -461,7 +579,7 @@ class GifWallpaperService : WallpaperService() {
 
         // Drawable.Callback — the animated drawable asks us to redraw on each new frame.
         override fun invalidateDrawable(who: Drawable) {
-            if (who === drawable && !settingFilter) drawFrame()
+            if (who === drawable && !settingFilter) requestDraw()
         }
 
         override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {

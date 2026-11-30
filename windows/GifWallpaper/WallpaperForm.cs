@@ -37,7 +37,7 @@ internal sealed class WallpaperForm : Form
     protected override bool ShowWithoutActivation => true;
 
     /// <param name="mediaName">File name of the media copy inside <paramref name="pageFolder"/>.</param>
-    public async Task LoadAsync(CoreWebView2Environment env, string pageFolder, string mediaName, Settings s)
+    public async Task LoadAsync(CoreWebView2Environment env, string pageFolder, string mediaName, Settings s, int fps)
     {
         bool fit = s.Fit, flipH = s.FlipH, flipV = s.FlipV;
         double speed = s.Speed, zoom = s.Zoom, brightness = s.Brightness, saturation = s.Saturation;
@@ -59,7 +59,7 @@ internal sealed class WallpaperForm : Form
                       $"&fh={(flipH ? 1 : 0)}&fv={(flipV ? 1 : 0)}&color={Uri.EscapeDataString(s.ColorJson())}" +
                       $"&sat={Num(saturation)}&px={Num(panX)}&py={Num(panY)}" +
                       $"&breath={Uri.EscapeDataString(s.BreathJson())}" +
-                      $"&swirl={Uri.EscapeDataString(s.SwirlJson())}");
+                      $"&swirl={Uri.EscapeDataString(s.SwirlJson())}&fps={fps}");
     }
 
     public void SetSwirl(Settings s) =>
@@ -107,6 +107,10 @@ internal sealed class WallpaperForm : Form
         _ = _web.CoreWebView2?.ExecuteScriptAsync($"setSpeed({Num(speed)})");
 
     private static string Num(double d) => d.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Frame rate limit for animation and effects (0 = no limit).</summary>
+    public void SetFps(int fps) =>
+        _ = _web.CoreWebView2?.ExecuteScriptAsync($"setFps({fps})");
 
     public void SetPaused(bool paused)
     {
@@ -211,9 +215,10 @@ internal sealed class WallpaperForm : Form
   }
   function setColor(c) { color = c; applyColor(performance.now()); }
   applyColor(performance.now());
+  const colorLast = { t: 0 };
   function colorTick(now) {
     requestAnimationFrame(colorTick);
-    if (color.cycle > 0 && !paused) applyColor(now);
+    if (color.cycle > 0 && !paused && due(colorLast, now)) applyColor(now);
   }
   requestAnimationFrame(colorTick);
   function setPan(x, y) {
@@ -223,6 +228,15 @@ internal sealed class WallpaperForm : Form
     s.setProperty('--py', y);
   }
   setPan(parseFloat(p.get('px') || '0') || 0, parseFloat(p.get('py') || '0') || 0);
+  // Frame rate limit (battery saver): ms between drawn frames, 0 = no limit.
+  let frameMs = 0;
+  function setFps(f) { frameMs = f > 0 ? 1000 / f : 0; }
+  setFps(parseInt(p.get('fps') || '0') || 0);
+  // For requestAnimationFrame loops: true when this loop may draw now.
+  function due(last, now) {
+    if (!frameMs || now - last.t >= frameMs - 2) { last.t = now; return true; }
+    return false;
+  }
   function setSpeed(s) { speed = s; if (el && el.tagName === 'VIDEO') el.playbackRate = s; }
   function pauseMedia() { paused = true; if (el && el.tagName === 'VIDEO') el.pause(); }
   function playMedia() {
@@ -253,8 +267,9 @@ internal sealed class WallpaperForm : Form
     return [bw / 2 + look.px * bw + look.zoom * look.fx * (x - bw / 2),
             bh / 2 + look.py * bh + look.zoom * look.fy * (y - bh / 2)];
   }
+  const breathLast = { t: 0 };
   function breathTick(now) {
-    if (breath.on && !paused) {
+    if (breath.on && !paused && due(breathLast, now)) {
       const ph = now / (breath.period * 1000), cyc = Math.floor(ph), fr = ph - cyc;
       const s = 1 + breath.depth * (1 - Math.cos(2 * Math.PI * fr)) / 2;
       // in cycle mode the point changes exactly when the zoom is back to normal
@@ -320,12 +335,13 @@ internal sealed class WallpaperForm : Form
     glLoc = { sw: gl.getUniformLocation(prog, 'sw'), aspect: gl.getUniformLocation(prog, 'aspect') };
     return true;
   }
+  const swirlLast = { t: 0 };
   function swirlTick(now) {
     requestAnimationFrame(swirlTick);
     const sz = mediaSize();
     const ready = el && sz && (el.tagName !== 'VIDEO' || el.readyState >= 2) && (el.tagName !== 'IMG' || el.complete);
     if (!swirl.on || swirl.depth === 0 || !ready) { if (glCanvas) glCanvas.style.display = 'none'; return; }
-    if (paused) return;
+    if (paused || !due(swirlLast, now)) return;
     if (!gl && !initGL()) return;
     const k = Math.min(1, 2048 / Math.max(sz[0], sz[1]));
     const w = Math.round(sz[0] * k), h = Math.round(sz[1] * k);
@@ -372,6 +388,7 @@ internal sealed class WallpaperForm : Form
       const ctx = canvas.getContext('2d');
       show(canvas);
       let i = 0;
+      const durations = []; // ms per frame, learned as frames are decoded (for skipping)
       for (;;) {
         if (paused) await new Promise(r => resume = r);
         const t0 = performance.now();
@@ -383,10 +400,18 @@ internal sealed class WallpaperForm : Form
         ctx.drawImage(image, 0, 0);
         let ms = (image.duration ?? 100000) / 1000;
         if (ms <= 10) ms = 100; // same rule browsers use for very short GIF delays
+        durations[i] = ms;
         image.close();
         if (count <= 1) return;
+        // With a frame rate limit, skip frames that would show for less than one allowed
+        // frame, so the GIF keeps its normal speed while drawing less often.
+        let shown = ms / speed;
         i = (i + 1) % count;
-        const wait = ms / speed - (performance.now() - t0);
+        while (frameMs && shown < frameMs && i !== 0) {
+          shown += (durations[i] ?? ms) / speed;
+          i = (i + 1) % count;
+        }
+        const wait = shown - (performance.now() - t0);
         await new Promise(r => setTimeout(r, Math.max(0, wait)));
       }
     } catch (e) {

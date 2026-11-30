@@ -63,8 +63,9 @@ class MainActivity : Activity() {
         // Pan needs the preview's size, which is known only after layout.
         findViewById<View>(R.id.previewFrame).post { refreshPreviewLook() }
 
-        findViewById<Button>(R.id.photosButton).setOnClickListener { pickFromGooglePhotos() }
-        findViewById<Button>(R.id.pickButton).setOnClickListener { pickFile() }
+        findViewById<Button>(R.id.photosButton).setOnClickListener { pickFromGooglePhotos(REQ_PICK) }
+        findViewById<Button>(R.id.pickButton).setOnClickListener { pickFile(REQ_PICK) }
+        setupBatteryAndLock()
         findViewById<Button>(R.id.setButton).setOnClickListener { setWallpaper() }
 
         showPreview()
@@ -78,7 +79,7 @@ class MainActivity : Activity() {
     }
 
     /** Opens Google Photos directly (includes cloud-only items, no settings needed). */
-    private fun pickFromGooglePhotos() {
+    private fun pickFromGooglePhotos(req: Int) {
         val attempts = listOf(
             Intent(Intent.ACTION_GET_CONTENT).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")),
@@ -88,23 +89,23 @@ class MainActivity : Activity() {
         for (intent in attempts) {
             intent.setPackage(GOOGLE_PHOTOS)
             try {
-                startActivityForResult(intent, REQ_PICK)
+                startActivityForResult(intent, req)
                 return
             } catch (_: ActivityNotFoundException) {
             }
         }
         toast("Google Photos isn't installed. Opening the file picker instead.")
-        pickFile()
+        pickFile(req)
     }
 
-    private fun pickFile() {
+    private fun pickFile(req: Int) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/gif", "image/webp", "video/*"))
         }
         try {
-            startActivityForResult(intent, REQ_PICK)
+            startActivityForResult(intent, req)
         } catch (e: ActivityNotFoundException) {
             toast("No file picker available")
         }
@@ -114,15 +115,18 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
-        if (requestCode == REQ_PICK && resultCode == RESULT_OK && uri != null) importMedia(uri)
+        if (resultCode != RESULT_OK || uri == null) return
+        if (requestCode == REQ_PICK) importMedia(uri, lock = false)
+        if (requestCode == REQ_PICK_LOCK) importMedia(uri, lock = true)
     }
 
-    private fun importMedia(uri: Uri) {
-        status.text = "Importing…"
+    private fun importMedia(uri: Uri, lock: Boolean) {
+        val statusView = if (lock) findViewById<TextView>(R.id.lockStatus) else status
+        statusView.text = "Importing…"
         val mime = contentResolver.getType(uri) ?: ""
         Thread {
             val result = runCatching {
-                val dest = Prefs.mediaFile(this)
+                val dest = if (lock) Prefs.lockMediaFile(this) else Prefs.mediaFile(this)
                 val tmp = File(filesDir, "wallpaper.tmp")
                 contentResolver.openInputStream(uri)!!.use { input ->
                     tmp.outputStream().use { input.copyTo(it) }
@@ -135,25 +139,73 @@ class MainActivity : Activity() {
                     animated = d is AnimatedImageDrawable
                 }
                 if (!tmp.renameTo(dest)) error("Could not save file")
-                Prefs.get(this).edit()
-                    .putString(Prefs.KEY_TYPE, if (isVideo) Prefs.TYPE_VIDEO else Prefs.TYPE_IMAGE)
-                    .commit()
+                val editor = Prefs.get(this).edit().putString(
+                    if (lock) Prefs.KEY_LOCK_TYPE else Prefs.KEY_TYPE,
+                    if (isVideo) Prefs.TYPE_VIDEO else Prefs.TYPE_IMAGE,
+                )
+                if (lock) editor.putBoolean(Prefs.KEY_LOCK_SEPARATE, true)
+                editor.commit()
                 animated
             }
             runOnUiThread {
                 if (result.isSuccess) {
                     Prefs.bumpVersion(this)
-                    showPreview()
+                    if (lock) {
+                        findViewById<Switch>(R.id.lockSwitch).isChecked = true
+                        showLockStatus()
+                    } else showPreview()
                     if (result.getOrNull() == true) {
                         toast("Saved. Tap \"Set as wallpaper\".")
                     } else {
                         toast("Saved, but that image isn't animated, so it will be a still wallpaper.")
                     }
                 } else {
-                    status.text = "Couldn't open that file: ${result.exceptionOrNull()?.message}"
+                    statusView.text = "Couldn't open that file: ${result.exceptionOrNull()?.message}"
                 }
             }
         }.start()
+    }
+
+    /** Frame rate limit, Power saving behavior and the lock screen picture. */
+    private fun setupBatteryAndLock() {
+        val p = Prefs.get(this)
+        fun spinner(id: Int, names: List<String>, selected: Int, onPick: (Int) -> Unit) {
+            val s = findViewById<android.widget.Spinner>(id)
+            s.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+            s.setSelection(selected.coerceIn(0, names.size - 1))
+            s.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(a: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = onPick(pos)
+                override fun onNothingSelected(a: android.widget.AdapterView<*>?) {}
+            }
+        }
+        spinner(R.id.fpsCap, Prefs.FPS_NAMES, Prefs.FPS_CHOICES.indexOf(Prefs.fpsCap(this)).coerceAtLeast(0)) {
+            p.edit().putInt(Prefs.KEY_FPS_CAP, Prefs.FPS_CHOICES[it]).apply()
+        }
+        spinner(R.id.saverMode, Prefs.SAVER_NAMES, Prefs.saverMode(this)) {
+            p.edit().putInt(Prefs.KEY_SAVER_MODE, it).apply()
+        }
+
+        val lockSwitch = findViewById<Switch>(R.id.lockSwitch)
+        lockSwitch.isChecked = Prefs.lockSeparate(this)
+        lockSwitch.setOnCheckedChangeListener { _, on ->
+            p.edit().putBoolean(Prefs.KEY_LOCK_SEPARATE, on).apply()
+            showLockStatus()
+        }
+        findViewById<Button>(R.id.lockPhotosButton).setOnClickListener { pickFromGooglePhotos(REQ_PICK_LOCK) }
+        findViewById<Button>(R.id.lockPickButton).setOnClickListener { pickFile(REQ_PICK_LOCK) }
+        showLockStatus()
+    }
+
+    private fun showLockStatus() {
+        val file = Prefs.lockMediaFile(this)
+        val on = Prefs.lockSeparate(this)
+        findViewById<View>(R.id.lockButtons).visibility = if (on) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.lockStatus).text = when {
+            !on -> "The lock screen shows the same picture as the home screen."
+            !file.exists() -> "Choose a lock screen picture below. Until then it shows the home picture."
+            else -> "Lock screen " + (if (Prefs.lockIsVideo(this)) "video" else "picture") +
+                ": ${file.length() / 1024} KB"
+        }
     }
 
     private fun hasVideoTrack(file: File): Boolean = runCatching {
@@ -622,6 +674,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_PICK = 1
+        private const val REQ_PICK_LOCK = 2
 
         /** Same swirl as the wallpaper (inverse warp), in the preview view's pixel space. */
         private const val PREVIEW_SWIRL_AGSL = """

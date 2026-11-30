@@ -238,6 +238,93 @@
         android:alpha="0.7"
         android:text="Double-tap an empty spot, not an icon or widget." />
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:text="Frame rate limit:" />
+
+        <Spinner
+            android:id="@+id/fpsCap"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="When the phone's Power saving is on:" />
+
+    <Spinner
+        android:id="@+id/saverMode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:alpha="0.7"
+        android:text="The wallpaper always stops completely while the screen is off or an app covers it." />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="Lock screen"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <Switch
+        android:id="@+id/lockSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Use a different picture on the lock screen" />
+
+    <TextView
+        android:id="@+id/lockStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:alpha="0.7" />
+
+    <LinearLayout
+        android:id="@+id/lockButtons"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/lockPhotosButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Lock: Google Photos" />
+
+        <Button
+            android:id="@+id/lockPickButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Lock: files" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:alpha="0.7"
+        android:text="All the look settings above apply to both pictures. When you tap Set as wallpaper, choose Home and lock screens." />
+
     <Button
         android:id="@+id/photosButton"
         android:layout_width="match_parent"
