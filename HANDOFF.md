@@ -54,6 +54,14 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
   - `SettingsForm`, `PointPicker`, `Settings` (JSON in `%LOCALAPPDATA%\GifWallpaper`)
   - `Desktop` (WorkerW / Windows 11 24H2 desktop attach)
 
+## Device test (emulator)
+- `.github/workflows/device-test.yml` runs `test/device/run.sh` on an Android 14 emulator on every push to the GIF Wallpaper branch.
+- It sets the wallpaper through the system picker, then checks screenshot colors on the home screen, the lock screen after screen off/on, after unlock, and after an app switch (twice).
+- Scenarios: GIF, GIF with a separate lock picture, GIF at 2× with breathing, and video.
+- Results, the app's debug log and logcat are printed in the job log (artifact downloads are blocked from the cloud session).
+- It found and verified fixes for the GPU-path redraw crash and the lock picture staying on after unlock.
+- Only this branch builds and publishes the "latest" release. Forensi and FencePost are separate projects in their own repos, unrelated to this one.
+
 ## Status / caveats
 - All builds pass, but **no feature has been tested on a real device yet**. That especially applies to:
   - the Windows behind-icons placement on 24H2
