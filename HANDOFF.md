@@ -35,6 +35,8 @@ Both play GIFs, animated WebP and videos (MP4 etc.).
   - Phone: checks when the app opens (every 6 h at most) and once a day from the wallpaper. It downloads in the background, posts a notification and installs via PackageInstaller. The first update needs a confirm tap and "allow installs from this app".
   - Windows: checks 1 min after start and every 6 h. It downloads to `%LOCALAPPDATA%\GifWallpaper\app\GifWallpaper-N.exe` and launches it, and the new copy takes over.
   - Downloads are used only if their build is really newer.
+- **Android rendering:** everything goes through `VideoRenderer` (OpenGL). Videos use MediaPlayer; GIFs are drawn at their own size into two alternating bitmaps (`submitImageFrame`) and uploaded (image mode, `sampler2D`). The CPU canvas path is only a fallback if the GPU fails more than 3 times a minute.
+- **Self-healing:** the renderer flags `broken` on EGL swap failure or a MediaPlayer error. The engine rebuilds it (video resumes at its position) on that event, on becoming visible, and on screen on. `DebugLog` keeps errors and crashes in `files/debug.log` (Updates → Share debug log).
 - **Look:** phone uses `AppTheme` (light/dark, `values-night`), rounded cards, pill buttons. Windows uses `Theme.cs` (light/dark, rounded Win11 corners, `RoundButton`, themed tray menu).
 - **Phone UI:** scrollable settings screen; every slider has **− / +** buttons (hold to repeat) and Reset.
 - **Windows UI:** Settings window (double-click the tray icon) with sliders and − / + / Reset, plus right-click tray menu shortcuts. It pauses when a maximized or full-screen app covers it, works on every monitor, and has an app icon (`art/make_icons.py` generates all icons).
