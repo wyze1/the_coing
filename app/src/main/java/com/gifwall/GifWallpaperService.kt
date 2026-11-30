@@ -215,6 +215,9 @@ class GifWallpaperService : WallpaperService() {
         )
         private var frameIdx = 0
         private var frameDirty = true
+        // True while we draw a frame ourselves: the drawable's own "please redraw" calls during that
+        // (e.g. from resizing it) must be ignored, or drawing would call itself forever.
+        private var drawingOwnFrame = false
         private val framePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
 
         private var hasSurface = false
@@ -507,14 +510,19 @@ class GifWallpaperService : WallpaperService() {
             }
             bmp!!.eraseColor(Color.TRANSPARENT)
             val c = Canvas(bmp)
-            if (m != null) {
-                c.scale(bw.toFloat() / srcW, bh.toFloat() / srcH)
-                m.draw(c, 0f, 0f, framePaint)
-            } else {
-                val saved = android.graphics.Rect(d!!.bounds)
-                d.setBounds(0, 0, bw, bh)
-                d.draw(c) // for an animated GIF this also schedules its next frame
-                d.bounds = saved
+            drawingOwnFrame = true
+            try {
+                if (m != null) {
+                    c.scale(bw.toFloat() / srcW, bh.toFloat() / srcH)
+                    m.draw(c, 0f, 0f, framePaint)
+                } else {
+                    // On the GPU path the drawable always lives at frame size (no screen bounds).
+                    val b = d!!.bounds
+                    if (b.left != 0 || b.top != 0 || b.right != bw || b.bottom != bh) d.setBounds(0, 0, bw, bh)
+                    d.draw(c) // for an animated GIF this also schedules its next frame
+                }
+            } finally {
+                drawingOwnFrame = false
             }
             frameDirty = false
             frameIdx = 1 - i
@@ -559,6 +567,7 @@ class GifWallpaperService : WallpaperService() {
             }
 
             val d = drawable ?: return
+            if (onGpu) return // the GPU path sizes the drawable to the frame bitmap instead
             val iw = d.intrinsicWidth.takeIf { it > 0 } ?: surfaceW
             val ih = d.intrinsicHeight.takeIf { it > 0 } ?: surfaceH
             val s = scaleFor(iw, ih)
@@ -721,7 +730,7 @@ class GifWallpaperService : WallpaperService() {
 
         // Drawable.Callback — the animated drawable asks us to redraw on each new frame.
         override fun invalidateDrawable(who: Drawable) {
-            if (who === drawable && !settingFilter) {
+            if (who === drawable && !settingFilter && !drawingOwnFrame) {
                 frameDirty = true
                 requestDraw()
             }

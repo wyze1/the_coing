@@ -51,17 +51,6 @@ check() { # name expect
 
 set_wallpaper() { # tag
   adb shell am force-stop $PKG
-  if [ -f setwp.dex ] && adb root >/dev/null 2>&1 && sleep 3 && adb wait-for-device; then
-    adb push setwp.dex /data/local/tmp/setwp.dex >/dev/null
-    adb shell "CLASSPATH=/data/local/tmp/setwp.dex app_process / SetWp $PKG/.GifWallpaperService" 2>&1 | sed 's/^/   setwp: /'
-    sleep 5
-    adb shell dumpsys wallpaper > "$OUT/dumpsys-wallpaper-$1.txt"
-    if grep -q "$PKG" "$OUT/dumpsys-wallpaper-$1.txt"; then
-      adb shell input keyevent KEYCODE_HOME; sleep 4
-      say "$1: wallpaper set (direct)"; return
-    fi
-    echo "   direct set didn't take; trying the picker"
-  fi
   adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER \
     --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT $PKG/.GifWallpaperService >/dev/null
   for i in $(seq 1 10); do

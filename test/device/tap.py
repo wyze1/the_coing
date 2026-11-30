@@ -3,7 +3,7 @@ import re, sys
 import xml.etree.ElementTree as ET
 
 # Earlier = preferred. The "where" dialog choice beats the first "Set wallpaper" button.
-WANT = ["home and lock screens", "home and lock screen", "home & lock screens", "home and lock",
+WANT = ["home screen and lock screen", "home screen and lock screens", "home and lock screens", "home and lock screen", "home & lock screens", "home and lock",
         "set wallpaper", "apply", "set"]
 try:
     root = ET.parse(sys.argv[1]).getroot()
