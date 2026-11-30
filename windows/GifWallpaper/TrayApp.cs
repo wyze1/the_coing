@@ -149,6 +149,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add("Check for updates", null, (_, _) => _ = CheckForUpdateAsync(manual: true));
         menu.Items.Add("Exit", null, (_, _) => ExitApp());
 
+        Theme.StyleMenu(menu);
         _tray = new NotifyIcon
         {
             Icon = LoadTrayIcon(),

@@ -38,7 +38,8 @@ internal sealed class SettingsForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = Theme.UiFont(10f);
+        Theme.StyleWindow(this);
 
         var root = new TableLayoutPanel
         {
@@ -67,7 +68,7 @@ internal sealed class SettingsForm : Form
         };
 
         // --- File
-        var choose = new Button { Text = "Choose GIF or video…", AutoSize = true };
+        var choose = new RoundButton { Text = "Choose GIF or video…", AutoSize = true, Primary = true };
         choose.Click += async (_, _) =>
         {
             _app.ChooseFile();
@@ -87,7 +88,7 @@ internal sealed class SettingsForm : Form
         _autoUpdate.Margin = new Padding(3, 7, 12, 3);
         _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) _app.SetAutoUpdate(_autoUpdate.Checked); };
         updRow.Controls.Add(_autoUpdate);
-        var checkNow = new Button { Text = "Check now", AutoSize = true };
+        var checkNow = new RoundButton { Text = "Check now", AutoSize = true };
         checkNow.Click += (_, _) => _ = _app.CheckForUpdateAsync(manual: true);
         updRow.Controls.Add(checkNow);
         updRow.Controls.Add(new Label
@@ -219,7 +220,7 @@ internal sealed class SettingsForm : Form
             _placeButtons[i] = rb;
             placeRow.Controls.Add(rb);
         }
-        var refreshPic = new Button { Text = "Refresh picture", AutoSize = true, Margin = new Padding(12, 3, 3, 3) };
+        var refreshPic = new RoundButton { Text = "Refresh picture", AutoSize = true, Margin = new Padding(12, 3, 3, 3) };
         refreshPic.Click += async (_, _) => await LoadFrameAsync();
         placeRow.Controls.Add(refreshPic);
         AddFullRow(root, placeRow);
@@ -271,9 +272,9 @@ internal sealed class SettingsForm : Form
         _startup.CheckedChanged += (_, _) => { if (!_loading) _app.SetStartup(_startup.Checked); };
         AddFullRow(root, _startup);
 
-        var resetAll = new Button { Text = "Reset all adjustments", AutoSize = true };
+        var resetAll = new RoundButton { Text = "Reset all adjustments", AutoSize = true };
         resetAll.Click += (_, _) => ResetAll();
-        var close = new Button { Text = "Close", AutoSize = true };
+        var close = new RoundButton { Text = "Close", AutoSize = true };
         close.Click += (_, _) => Close();
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
         buttons.Controls.Add(resetAll);
@@ -281,6 +282,7 @@ internal sealed class SettingsForm : Form
         AddFullRow(root, buttons);
         CancelButton = close;
 
+        Theme.Apply(this);
         RefreshAll();
         Shown += async (_, _) => await LoadFrameAsync();
         // Pick up changes made from the tray menu while this window was open.
@@ -411,14 +413,14 @@ internal sealed class SettingsForm : Form
 
     private static Label Heading(string text) => new()
     {
-        Text = text, AutoSize = true, Font = new Font("Segoe UI Semibold", 10.5f),
-        Margin = new Padding(3, 12, 3, 4),
+        Text = text, AutoSize = true, Font = Theme.HeadingFont(13f),
+        Margin = new Padding(3, 20, 3, 6),
     };
 
-    private static Button SmallButton(string text) => new()
+    private static RoundButton SmallButton(string text) => new()
     {
         Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(32, 0), Margin = new Padding(2, 3, 2, 3),
+        MinimumSize = new Size(34, 30), Margin = new Padding(2, 3, 2, 3),
     };
 
     /// <summary>Runs the action on press, then repeatedly while the button is held.</summary>

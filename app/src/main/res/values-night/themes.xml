@@ -1,0 +1,27 @@
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorPrimary">@color/accent</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:buttonStyle">@style/TonalButton</item>
+        <item name="android:buttonStyleSmall">@style/TonalButton.Small</item>
+        <item name="android:dropDownSpinnerStyle">@style/RoundSpinner</item>
+        <item name="android:spinnerStyle">@style/RoundSpinner</item>
+        <item name="android:popupMenuStyle">@style/RoundPopup</item>
+        <item name="android:alertDialogTheme">@style/RoundDialog</item>
+    </style>
+
+    <style name="RoundDialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
+    </style>
+</resources>

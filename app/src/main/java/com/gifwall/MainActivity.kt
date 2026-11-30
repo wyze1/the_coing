@@ -33,6 +33,7 @@ class MainActivity : Activity() {
         preview = findViewById(R.id.preview)
         videoPreview = findViewById(R.id.videoPreview)
         status = findViewById(R.id.status)
+        findViewById<View>(R.id.previewFrame).clipToOutline = true // rounded preview corners
 
         val group = findViewById<RadioGroup>(R.id.scaleGroup)
         group.check(if (Prefs.scale(this) == Prefs.SCALE_FIT) R.id.scaleFit else R.id.scaleFill)
@@ -459,7 +460,7 @@ class MainActivity : Activity() {
         fun smallButton(t: String) = Button(this, null, android.R.attr.buttonStyleSmall).apply {
             this.text = t
             minWidth = dp(44); minimumWidth = dp(44)
-            row.addView(this)
+            row.addView(this, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
         }
         val minus = smallButton("−")
         val plus = smallButton("+")
@@ -691,7 +692,10 @@ class MainActivity : Activity() {
                     if (o.placingIndex == i) toast("Now tap the spot for point ${i + 1} on the preview")
                 }
             }
-            row.addView(b, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(b, android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = if (i == 0) 0 else dp(4); marginEnd = if (i == 3) 0 else dp(4)
+                topMargin = dp(6)
+            })
             pointButtons += b
         }
         refreshBreathUi()
@@ -702,7 +706,11 @@ class MainActivity : Activity() {
         focalOverlay.showPoints = true
         focalOverlay.activeIndex = if (mode in 1..4) mode - 1 else -1
         pointButtons.forEachIndexed { i, b ->
-            b.text = if (focalOverlay.placingIndex == i) "Tap preview…" else "Set ${i + 1}"
+            val placing = focalOverlay.placingIndex == i
+            b.text = if (placing) "Tap preview…" else "Set ${i + 1}"
+            // The point being placed gets the filled accent look.
+            b.background = getDrawable(if (placing) R.drawable.btn_primary else R.drawable.btn_tonal)
+            b.setTextColor(getColor(if (placing) R.color.on_accent else R.color.on_tonal))
         }
         focalOverlay.invalidate()
     }
