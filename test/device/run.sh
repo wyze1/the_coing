@@ -109,10 +109,11 @@ app_switch() { # tag expect
 }
 
 pull_log() {
-  adb shell run-as $PKG cat files/debug.log > "$OUT/$1-debug.log" 2>/dev/null
+  # The app keeps its log in device-protected storage (readable before the first unlock).
+  adb shell run-as $PKG cat /data/user_de/0/$PKG/files/debug.log > "$OUT/$1-debug.log" 2>/dev/null
   echo "--- app debug log ($1) ---"; cat "$OUT/$1-debug.log"; echo "--- end log ---"
 }
-clear_log() { adb shell run-as $PKG rm -f files/debug.log; }
+clear_log() { adb shell run-as $PKG rm -f files/debug.log /data/user_de/0/$PKG/files/debug.log; }
 
 scenario() { # tag prefs_xml home_expect lock_expect
   say "scenario $1"
