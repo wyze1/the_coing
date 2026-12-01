@@ -79,6 +79,57 @@ class MainActivity : Activity() {
         // The wallpaper may have been paused by a double-tap while we were away.
         findViewById<Switch>(R.id.pausedSwitch).isChecked = Prefs.paused(this)
         if (videoPreview.visibility == View.VISIBLE) videoPreview.start()
+        showWallpaperState()
+    }
+
+    // ---- Is GIF Wallpaper really on the home and lock screens?
+
+    private var lockPromptShown = false
+
+    /** (on home screen, on lock screen), as far as Android will say. */
+    private fun wallpaperState(): Pair<Boolean, Boolean> {
+        val wm = WallpaperManager.getInstance(this)
+        fun ours(info: android.app.WallpaperInfo?) = info?.packageName == packageName
+        return if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val home = ours(wm.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM))
+            // A null lock answer means "same as home" unless a separate lock picture is set.
+            val lockInfo = wm.getWallpaperInfo(WallpaperManager.FLAG_LOCK)
+            val lock = if (lockInfo != null) ours(lockInfo) else home && wm.getWallpaperId(WallpaperManager.FLAG_LOCK) <= 0
+            home to lock
+        } else {
+            val home = ours(wm.wallpaperInfo)
+            // Before Android 14: the lock screen shows the live wallpaper unless a separate
+            // still picture has been set for it.
+            home to (home && wm.getWallpaperId(WallpaperManager.FLAG_LOCK) <= 0)
+        }
+    }
+
+    private fun showWallpaperState() {
+        if (!Prefs.mediaFile(this).exists()) return
+        val (home, lock) = runCatching { wallpaperState() }.getOrDefault(true to true)
+        DebugLog.add(this, "app opened: on home=$home, on lock=$lock (Android ${android.os.Build.VERSION.SDK_INT})")
+        val state = findViewById<TextView>(R.id.wallpaperState)
+        val set = findViewById<Button>(R.id.setButton)
+        state.text = when {
+            home && lock -> "✓ On your home and lock screens"
+            home -> "⚠ Not on your lock screen. Tap below and choose Home and lock screens."
+            lock -> "⚠ Not on your home screen. Tap below and choose Home and lock screens."
+            else -> "Not set as your wallpaper yet."
+        }
+        set.text = if (home && lock) "Set as wallpaper" else if (home || lock) "Fix: put it back on both screens" else "Set as wallpaper"
+        if (home && !lock && !lockPromptShown) {
+            lockPromptShown = true
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Missing from your lock screen")
+                .setMessage(
+                    "GIF Wallpaper is on your home screen but not your lock screen. The phone can " +
+                        "remove it from the lock screen after a crash, and won't put it back by itself.\n\n" +
+                        "Tap Fix, then Set wallpaper and choose Home and lock screens."
+                )
+                .setPositiveButton("Fix") { _, _ -> setWallpaper() }
+                .setNegativeButton("Not now", null)
+                .show()
+        }
     }
 
     override fun onPause() {

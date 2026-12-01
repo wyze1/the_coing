@@ -91,6 +91,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Set as wallpaper" />
+
+        <TextView
+            android:id="@+id/wallpaperState"
+            style="@style/Hint"
+            android:layout_gravity="center_horizontal" />
     </LinearLayout>
 
     <!-- ===== Picture: size, colors, speed ===== -->
