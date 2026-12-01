@@ -114,6 +114,7 @@ object Updater {
     fun maybeCheckInBackground(ctx: Context) {
         val p = Prefs.get(ctx)
         if (!autoEnabled(ctx)) return
+        if (!Prefs.isUnlocked(ctx)) return // right after a restart: wait until the phone is unlocked
         val now = System.currentTimeMillis()
         if (now - p.getLong(KEY_LAST_CHECK, 0) < 24 * 3600_000L) return
         p.edit().putLong(KEY_LAST_CHECK, now).apply()

@@ -14,7 +14,7 @@ object DebugLog {
     private const val MAX = 64 * 1024
     private val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
 
-    fun file(ctx: Context) = File(ctx.applicationContext.filesDir, "debug.log")
+    fun file(ctx: Context) = File(Prefs.store(ctx).filesDir, "debug.log")
 
     @Synchronized
     fun add(ctx: Context, msg: String) {

@@ -153,6 +153,8 @@ class GifWallpaperService : WallpaperService() {
                         watchForUnlock()
                     }
                     Intent.ACTION_USER_PRESENT -> checkScreen() // unlocked: back to the home picture
+                    // First unlock after a restart: make sure everything is loaded and showing.
+                    Intent.ACTION_USER_UNLOCKED -> { checkScreen(); if (visible) heal() }
                     PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
                         powerSave = power.isPowerSaveMode
                         applyFrameRate()
@@ -247,11 +249,12 @@ class GifWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             prefs.registerOnSharedPreferenceChangeListener(this)
-            log("engine created (preview=$isPreview)")
+            log("engine created (preview=$isPreview, unlocked since restart=${Prefs.isUnlocked(ctx)})")
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_USER_UNLOCKED)
                 addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
             if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)

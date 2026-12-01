@@ -144,6 +144,57 @@ scenario C-gif-speed-effects '    <string name="type">image</string>
 to_app media/home.mp4 files/wallpaper.gif
 scenario D-video '    <string name="type">video</string>' video video
 
+# ---- F: the app's process is killed in the background (e.g. low memory): must come back.
+to_app media/home.gif files/wallpaper.gif
+say "scenario F-process-killed"
+clear_log
+prefs '    <string name="type">image</string>'
+set_wallpaper F-process-killed
+check F-process-killed-1-home home_gif
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+adb shell "kill -9 \$(pidof $PKG)" 2>&1 | sed 's/^/   kill: /'
+sleep 10
+adb shell input keyevent KEYCODE_HOME; sleep 3
+check F-process-killed-2-home-after-kill home_gif
+screen_cycle F-process-killed home_gif home_gif
+pull_log F-process-killed
+
+# ---- E: PIN lock + restart (lock and home pictures must survive a reboot).
+PIN=1234
+unlock_pin() {
+  adb shell wm dismiss-keyguard; sleep 2
+  adb shell input text $PIN; adb shell input keyevent KEYCODE_ENTER; sleep 4
+  adb shell input keyevent KEYCODE_HOME; sleep 3
+}
+say "scenario E-reboot-pin"
+clear_log
+prefs '    <string name="type">image</string>
+    <boolean name="lock_separate" value="true" />
+    <string name="lock_type">image</string>'
+set_wallpaper E-reboot-pin
+adb shell locksettings set-pin $PIN 2>&1 | sed 's/^/   locksettings: /'
+check E-reboot-pin-1-home home_gif
+adb shell input keyevent KEYCODE_SLEEP; sleep 4; adb shell input keyevent KEYCODE_WAKEUP; sleep 4
+check E-reboot-pin-2-lockscreen lock_gif
+unlock_pin
+check E-reboot-pin-3-home-after-pin-unlock home_gif
+say "rebooting"
+adb reboot
+adb wait-for-device
+for i in $(seq 1 90); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 2; done
+sleep 15
+adb shell input keyevent KEYCODE_WAKEUP; sleep 5
+check E-reboot-pin-4-lockscreen-after-restart lock_gif
+unlock_pin
+sleep 5
+check E-reboot-pin-5-home-after-restart home_gif
+adb shell input keyevent KEYCODE_SLEEP; sleep 4; adb shell input keyevent KEYCODE_WAKEUP; sleep 4
+check E-reboot-pin-6-lockscreen-later lock_gif
+unlock_pin
+check E-reboot-pin-7-home-later home_gif
+pull_log E-reboot-pin
+adb shell locksettings clear --old $PIN >/dev/null 2>&1
+
 say "failures: $FAILS"
 adb logcat -d -t 3000 > "$OUT/logcat.txt" 2>/dev/null
 echo "--- logcat (gifwall / errors) ---"

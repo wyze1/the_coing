@@ -71,10 +71,44 @@ object Prefs {
     const val TYPE_VIDEO = "video"
 
     fun get(context: Context): SharedPreferences =
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        store(context).getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    /**
+     * Where settings and pictures live: Android's "device protected" storage, which is readable
+     * right after the phone restarts, before the first unlock. (Normal app storage stays locked
+     * until then, so the wallpaper couldn't start after a restart and the phone dropped it.)
+     * Anything still in the old place is moved here the first time we run unlocked.
+     */
+    fun store(context: Context): Context {
+        val app = context.applicationContext ?: context
+        val de = app.createDeviceProtectedStorageContext()
+        if (!migrated.get() && isUnlocked(app) && migrated.compareAndSet(false, true)) migrate(app, de)
+        return de
+    }
+
+    private val migrated = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun isUnlocked(context: Context) =
+        context.getSystemService(android.os.UserManager::class.java)?.isUserUnlocked ?: true
+
+    private fun migrate(ce: Context, de: Context) {
+        runCatching { de.moveSharedPreferencesFrom(ce, NAME) }
+        runCatching {
+            de.filesDir.mkdirs()
+            for (name in listOf("wallpaper.gif", "wallpaper_lock.bin", "debug.log")) {
+                val src = File(ce.filesDir, name)
+                if (!src.exists()) continue
+                val dst = File(de.filesDir, name)
+                if (!src.renameTo(dst)) {
+                    src.copyTo(dst, overwrite = true)
+                    src.delete()
+                }
+            }
+        }
+    }
 
     /** The saved wallpaper file (GIF/WebP image or a video, see [type]). */
-    fun mediaFile(context: Context): File = File(context.filesDir, "wallpaper.gif")
+    fun mediaFile(context: Context): File = File(store(context).filesDir, "wallpaper.gif")
 
     fun type(context: Context): String =
         get(context).getString(KEY_TYPE, TYPE_IMAGE) ?: TYPE_IMAGE
@@ -82,7 +116,7 @@ object Prefs {
     fun isVideo(context: Context) = type(context) == TYPE_VIDEO
 
     /** The lock screen's own picture, used when [lockSeparate] is on. */
-    fun lockMediaFile(context: Context): File = File(context.filesDir, "wallpaper_lock.bin")
+    fun lockMediaFile(context: Context): File = File(store(context).filesDir, "wallpaper_lock.bin")
     fun lockSeparate(context: Context) = get(context).getBoolean(KEY_LOCK_SEPARATE, false)
     fun lockIsVideo(context: Context) = get(context).getString(KEY_LOCK_TYPE, TYPE_IMAGE) == TYPE_VIDEO
 

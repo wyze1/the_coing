@@ -135,7 +135,7 @@ class MainActivity : Activity() {
         Thread {
             val result = runCatching {
                 val dest = if (lock) Prefs.lockMediaFile(this) else Prefs.mediaFile(this)
-                val tmp = File(filesDir, "wallpaper.tmp")
+                val tmp = File(dest.parentFile, "wallpaper.tmp")
                 contentResolver.openInputStream(uri)!!.use { input ->
                     tmp.outputStream().use { input.copyTo(it) }
                 }
