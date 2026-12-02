@@ -11,9 +11,10 @@ android {
         applicationId = "com.gifwall"
         minSdk = 28
         targetSdk = 35
-        // CI passes its run number so every published build is newer than the last (auto-update).
-        versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull()?.plus(100) ?: 17
-        versionName = "3.0"
+        // Rolled back to the Nov 26 app (2.4). CI passes its run number so this installs over the
+        // newer builds (Android refuses a lower version number).
+        versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull()?.plus(100) ?: 200
+        versionName = "2.4 (restored)"
     }
 
     // Fixed key so new builds install over old ones without uninstalling.

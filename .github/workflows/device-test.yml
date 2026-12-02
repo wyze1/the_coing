@@ -2,14 +2,8 @@ name: Device test
 
 # Runs the Android app on an emulator and checks the wallpaper stays visible through
 # screen off/on and app switches (test/device/run.sh). Screenshots and logs are uploaded.
+# Written for the Dec 2026 builds (rolled back on Dec 2); run by hand only.
 on:
-  push:
-    branches:
-      - claude/gif-wallpaper-project-hn9tvy
-    paths:
-      - 'app/**'
-      - 'test/device/**'
-      - '.github/workflows/device-test.yml'
   workflow_dispatch:
 
 jobs:

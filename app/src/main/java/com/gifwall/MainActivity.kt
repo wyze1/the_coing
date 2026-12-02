@@ -18,22 +18,21 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.VideoView
 import java.io.File
 
 class MainActivity : Activity() {
 
     private lateinit var preview: ImageView
-    private lateinit var videoPreview: VideoPreview
+    private lateinit var videoPreview: VideoView
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        DebugLog.installCrashLogger(this)
         setContentView(R.layout.activity_main)
         preview = findViewById(R.id.preview)
         videoPreview = findViewById(R.id.videoPreview)
         status = findViewById(R.id.status)
-        findViewById<View>(R.id.previewFrame).clipToOutline = true // rounded preview corners
 
         val group = findViewById<RadioGroup>(R.id.scaleGroup)
         group.check(if (Prefs.scale(this) == Prefs.SCALE_FIT) R.id.scaleFit else R.id.scaleFill)
@@ -55,20 +54,11 @@ class MainActivity : Activity() {
                 refreshPreviewLook()
             }
         }
-        listOf(R.id.doubleTapSwitch to Prefs.KEY_DOUBLE_TAP_PAUSE, R.id.pausedSwitch to Prefs.KEY_PAUSED)
-            .forEach { (id, key) ->
-                val sw = findViewById<Switch>(id)
-                sw.isChecked = Prefs.get(this).getBoolean(key, key == Prefs.KEY_DOUBLE_TAP_PAUSE)
-                sw.setOnCheckedChangeListener { _, on -> Prefs.get(this).edit().putBoolean(key, on).apply() }
-            }
         // Pan needs the preview's size, which is known only after layout.
         findViewById<View>(R.id.previewFrame).post { refreshPreviewLook() }
 
-        findViewById<Button>(R.id.photosButton).setOnClickListener { pickFromGooglePhotos(REQ_PICK) }
-        findViewById<Button>(R.id.pickButton).setOnClickListener { pickFile(REQ_PICK) }
-        setupBatteryAndLock()
-        setupUpdates()
-        handleIntent(intent)
+        findViewById<Button>(R.id.photosButton).setOnClickListener { pickFromGooglePhotos() }
+        findViewById<Button>(R.id.pickButton).setOnClickListener { pickFile() }
         findViewById<Button>(R.id.setButton).setOnClickListener { setWallpaper() }
 
         showPreview()
@@ -76,69 +66,11 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // The wallpaper may have been paused by a double-tap while we were away.
-        findViewById<Switch>(R.id.pausedSwitch).isChecked = Prefs.paused(this)
         if (videoPreview.visibility == View.VISIBLE) videoPreview.start()
-        showWallpaperState()
-    }
-
-    // ---- Is GIF Wallpaper really on the home and lock screens?
-
-    private var lockPromptShown = false
-
-    /** (on home screen, on lock screen), as far as Android will say. */
-    private fun wallpaperState(): Pair<Boolean, Boolean> {
-        val wm = WallpaperManager.getInstance(this)
-        fun ours(info: android.app.WallpaperInfo?) = info?.packageName == packageName
-        return if (android.os.Build.VERSION.SDK_INT >= 34) {
-            val home = ours(wm.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM))
-            // A null lock answer means "same as home" unless a separate lock picture is set.
-            val lockInfo = wm.getWallpaperInfo(WallpaperManager.FLAG_LOCK)
-            val lock = if (lockInfo != null) ours(lockInfo) else home && wm.getWallpaperId(WallpaperManager.FLAG_LOCK) <= 0
-            home to lock
-        } else {
-            val home = ours(wm.wallpaperInfo)
-            // Before Android 14: the lock screen shows the live wallpaper unless a separate
-            // still picture has been set for it.
-            home to (home && wm.getWallpaperId(WallpaperManager.FLAG_LOCK) <= 0)
-        }
-    }
-
-    private fun showWallpaperState() {
-        if (!Prefs.mediaFile(this).exists()) return
-        val (home, lock) = runCatching { wallpaperState() }.getOrDefault(true to true)
-        DebugLog.add(this, "app opened: on home=$home, on lock=$lock (Android ${android.os.Build.VERSION.SDK_INT})")
-        val state = findViewById<TextView>(R.id.wallpaperState)
-        val set = findViewById<Button>(R.id.setButton)
-        state.text = when {
-            home && lock -> "✓ On your home and lock screens"
-            home -> "⚠ Not on your lock screen. Tap below and choose Home and lock screens."
-            lock -> "⚠ Not on your home screen. Tap below and choose Home and lock screens."
-            else -> "Not set as your wallpaper yet."
-        }
-        set.text = if (home && lock) "Set as wallpaper" else if (home || lock) "Fix: put it back on both screens" else "Set as wallpaper"
-        if (home && !lock && !lockPromptShown) {
-            lockPromptShown = true
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Missing from your lock screen")
-                .setMessage(
-                    "GIF Wallpaper is on your home screen but not your lock screen. The phone can " +
-                        "remove it from the lock screen after a crash, and won't put it back by itself.\n\n" +
-                        "Tap Fix, then Set wallpaper and choose Home and lock screens."
-                )
-                .setPositiveButton("Fix") { _, _ -> setWallpaper() }
-                .setNegativeButton("Not now", null)
-                .show()
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        videoPreview.pause() // don't keep decoding video while the app is in the background
     }
 
     /** Opens Google Photos directly (includes cloud-only items, no settings needed). */
-    private fun pickFromGooglePhotos(req: Int) {
+    private fun pickFromGooglePhotos() {
         val attempts = listOf(
             Intent(Intent.ACTION_GET_CONTENT).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")),
@@ -148,23 +80,23 @@ class MainActivity : Activity() {
         for (intent in attempts) {
             intent.setPackage(GOOGLE_PHOTOS)
             try {
-                startActivityForResult(intent, req)
+                startActivityForResult(intent, REQ_PICK)
                 return
             } catch (_: ActivityNotFoundException) {
             }
         }
         toast("Google Photos isn't installed. Opening the file picker instead.")
-        pickFile(req)
+        pickFile()
     }
 
-    private fun pickFile(req: Int) {
+    private fun pickFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/gif", "image/webp", "video/*"))
         }
         try {
-            startActivityForResult(intent, req)
+            startActivityForResult(intent, REQ_PICK)
         } catch (e: ActivityNotFoundException) {
             toast("No file picker available")
         }
@@ -174,19 +106,16 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
-        if (resultCode != RESULT_OK || uri == null) return
-        if (requestCode == REQ_PICK) importMedia(uri, lock = false)
-        if (requestCode == REQ_PICK_LOCK) importMedia(uri, lock = true)
+        if (requestCode == REQ_PICK && resultCode == RESULT_OK && uri != null) importMedia(uri)
     }
 
-    private fun importMedia(uri: Uri, lock: Boolean) {
-        val statusView = if (lock) findViewById<TextView>(R.id.lockStatus) else status
-        statusView.text = "Importing…"
+    private fun importMedia(uri: Uri) {
+        status.text = "Importing…"
         val mime = contentResolver.getType(uri) ?: ""
         Thread {
             val result = runCatching {
-                val dest = if (lock) Prefs.lockMediaFile(this) else Prefs.mediaFile(this)
-                val tmp = File(dest.parentFile, "wallpaper.tmp")
+                val dest = Prefs.mediaFile(this)
+                val tmp = File(filesDir, "wallpaper.tmp")
                 contentResolver.openInputStream(uri)!!.use { input ->
                     tmp.outputStream().use { input.copyTo(it) }
                 }
@@ -198,198 +127,25 @@ class MainActivity : Activity() {
                     animated = d is AnimatedImageDrawable
                 }
                 if (!tmp.renameTo(dest)) error("Could not save file")
-                val editor = Prefs.get(this).edit().putString(
-                    if (lock) Prefs.KEY_LOCK_TYPE else Prefs.KEY_TYPE,
-                    if (isVideo) Prefs.TYPE_VIDEO else Prefs.TYPE_IMAGE,
-                )
-                if (lock) editor.putBoolean(Prefs.KEY_LOCK_SEPARATE, true)
-                editor.commit()
+                Prefs.get(this).edit()
+                    .putString(Prefs.KEY_TYPE, if (isVideo) Prefs.TYPE_VIDEO else Prefs.TYPE_IMAGE)
+                    .commit()
                 animated
             }
             runOnUiThread {
                 if (result.isSuccess) {
                     Prefs.bumpVersion(this)
-                    if (lock) {
-                        findViewById<Switch>(R.id.lockSwitch).isChecked = true
-                        showLockStatus()
-                    } else showPreview()
+                    showPreview()
                     if (result.getOrNull() == true) {
                         toast("Saved. Tap \"Set as wallpaper\".")
                     } else {
                         toast("Saved, but that image isn't animated, so it will be a still wallpaper.")
                     }
                 } else {
-                    statusView.text = "Couldn't open that file: ${result.exceptionOrNull()?.message}"
+                    status.text = "Couldn't open that file: ${result.exceptionOrNull()?.message}"
                 }
             }
         }.start()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleIntent(intent)
-    }
-
-    // ---- Updates
-
-    private val updateStatus get() = findViewById<TextView>(R.id.updateStatus)
-    private var updating = false
-
-    private fun setupUpdates() {
-        val sw = findViewById<Switch>(R.id.autoUpdateSwitch)
-        sw.isChecked = Updater.autoEnabled(this)
-        sw.setOnCheckedChangeListener { _, on ->
-            Prefs.get(this).edit().putBoolean(Updater.KEY_AUTO, on).apply()
-            if (on) askForNotifications()
-        }
-        findViewById<Button>(R.id.updateButton).setOnClickListener { checkForUpdate(manual = true) }
-        findViewById<Button>(R.id.shareLogButton).setOnClickListener { shareDebugLog() }
-        val v = packageManager.getPackageInfo(packageName, 0).versionName
-        updateStatus.text = "This is version $v (build ${Updater.buildOf(Updater.currentCode(this))})."
-        if (Updater.autoEnabled(this)) {
-            askForNotifications()
-            // On opening the app, check if it's been a few hours.
-            if (System.currentTimeMillis() - Updater.lastCheck(this) > 6 * 3600_000L) checkForUpdate(manual = false)
-        }
-    }
-
-    /** Sends the debug log as text (e.g. paste it into a chat) to help find problems. */
-    private fun shareDebugLog() {
-        val v = packageManager.getPackageInfo(packageName, 0).versionName
-        val header = "GIF Wallpaper $v (build ${Updater.buildOf(Updater.currentCode(this))}), " +
-            "Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n" +
-            "Wallpaper: ${if (Prefs.isVideo(this)) "video" else "GIF/image"}, " +
-            "lock screen picture: ${Prefs.lockSeparate(this)}\n\n"
-        val log = DebugLog.read(this).ifBlank { "(no errors logged)" }
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, "GIF Wallpaper debug log")
-            .putExtra(Intent.EXTRA_TEXT, header + log.takeLast(60_000))
-        startActivity(Intent.createChooser(send, "Share debug log"))
-    }
-
-    private fun askForNotifications() {
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 3)
-    }
-
-    private fun checkForUpdate(manual: Boolean, installNow: Boolean = false) {
-        if (updating) return
-        updating = true
-        if (manual) updateStatus.text = "Checking for updates…"
-        Thread {
-            val latest = Updater.latestCode()
-            Updater.markChecked(this)
-            val current = Updater.currentCode(this)
-            runOnUiThread {
-                updating = false
-                when {
-                    latest == null -> if (manual) updateStatus.text = "Couldn't reach GitHub. Try again later."
-                    latest <= current -> if (manual) updateStatus.text =
-                        "You're up to date (build ${Updater.buildOf(current)})."
-                    installNow -> downloadAndInstall(latest)
-                    else -> android.app.AlertDialog.Builder(this)
-                        .setTitle("Update available")
-                        .setMessage(
-                            "Build ${Updater.buildOf(latest)} is out (you have build ${Updater.buildOf(current)}). " +
-                                "Install it now? Your wallpaper and settings stay as they are."
-                        )
-                        .setPositiveButton("Install") { _, _ -> downloadAndInstall(latest) }
-                        .setNegativeButton("Later", null)
-                        .show()
-                }
-            }
-        }.start()
-    }
-
-    private fun downloadAndInstall(latest: Long) {
-        // Android asks once to allow this app to install updates.
-        if (!packageManager.canRequestPackageInstalls()) {
-            toast("Allow GIF Wallpaper to install updates, then come back and tap Check for updates.")
-            startActivity(
-                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-            )
-            return
-        }
-        updating = true
-        updateStatus.text = "Downloading update…"
-        Thread {
-            val apk = runCatching { Updater.download(this, latest) }.getOrNull()
-            runOnUiThread {
-                updating = false
-                if (apk == null) {
-                    updateStatus.text = "The download didn't work. Try again later."
-                    return@runOnUiThread
-                }
-                updateStatus.text = "Installing…"
-                runCatching { Updater.install(this, apk) }
-                    .onFailure { updateStatus.text = "Couldn't start the installer: ${it.message}" }
-            }
-        }.start()
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        intent ?: return
-        if (intent.getBooleanExtra(Updater.EXTRA_INSTALL, false)) {
-            intent.removeExtra(Updater.EXTRA_INSTALL)
-            checkForUpdate(manual = true, installNow = true)
-        }
-        if (intent.action == Updater.ACTION_INSTALL_RESULT) {
-            intent.action = null
-            when (intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)) {
-                android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                    @Suppress("DEPRECATION")
-                    val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                    if (confirm != null) startActivity(confirm)
-                }
-                android.content.pm.PackageInstaller.STATUS_SUCCESS -> updateStatus.text = "Updated."
-                else -> updateStatus.text = "Update not installed: " +
-                    (intent.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "cancelled")
-            }
-        }
-    }
-
-    /** Frame rate limit, Power saving behavior and the lock screen picture. */
-    private fun setupBatteryAndLock() {
-        val p = Prefs.get(this)
-        fun spinner(id: Int, names: List<String>, selected: Int, onPick: (Int) -> Unit) {
-            val s = findViewById<android.widget.Spinner>(id)
-            s.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
-            s.setSelection(selected.coerceIn(0, names.size - 1))
-            s.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(a: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = onPick(pos)
-                override fun onNothingSelected(a: android.widget.AdapterView<*>?) {}
-            }
-        }
-        spinner(R.id.fpsCap, Prefs.FPS_NAMES, Prefs.FPS_CHOICES.indexOf(Prefs.fpsCap(this)).coerceAtLeast(0)) {
-            p.edit().putInt(Prefs.KEY_FPS_CAP, Prefs.FPS_CHOICES[it]).apply()
-        }
-        spinner(R.id.saverMode, Prefs.SAVER_NAMES, Prefs.saverMode(this)) {
-            p.edit().putInt(Prefs.KEY_SAVER_MODE, it).apply()
-        }
-
-        val lockSwitch = findViewById<Switch>(R.id.lockSwitch)
-        lockSwitch.isChecked = Prefs.lockSeparate(this)
-        lockSwitch.setOnCheckedChangeListener { _, on ->
-            p.edit().putBoolean(Prefs.KEY_LOCK_SEPARATE, on).apply()
-            showLockStatus()
-        }
-        findViewById<Button>(R.id.lockPhotosButton).setOnClickListener { pickFromGooglePhotos(REQ_PICK_LOCK) }
-        findViewById<Button>(R.id.lockPickButton).setOnClickListener { pickFile(REQ_PICK_LOCK) }
-        showLockStatus()
-    }
-
-    private fun showLockStatus() {
-        val file = Prefs.lockMediaFile(this)
-        val on = Prefs.lockSeparate(this)
-        findViewById<View>(R.id.lockButtons).visibility = if (on) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.lockStatus).text = when {
-            !on -> "The lock screen shows the same picture as the home screen."
-            !file.exists() -> "Choose a lock screen picture below. Until then it shows the home picture."
-            else -> "Lock screen " + (if (Prefs.lockIsVideo(this)) "video" else "picture") +
-                ": ${file.length() / 1024} KB"
-        }
     }
 
     private fun hasVideoTrack(file: File): Boolean = runCatching {
@@ -443,7 +199,7 @@ class MainActivity : Activity() {
             get = { Prefs.zoom(this) },
             save = { putFloat(Prefs.KEY_ZOOM, it) },
             label = { "Zoom: ${Fmt.num(it * 100, 1)}%" })
-        addSlider("Hue", -Prefs.HUE_MAX, Prefs.HUE_MAX, 0.5f, 0f,
+        addSlider("Hue", -180f, 180f, 0.5f, 0f,
             get = { Prefs.hue(this) },
             save = { putFloat(Prefs.KEY_HUE, it) },
             label = { Hue.label(it) })
@@ -531,7 +287,7 @@ class MainActivity : Activity() {
         fun smallButton(t: String) = Button(this, null, android.R.attr.buttonStyleSmall).apply {
             this.text = t
             minWidth = dp(44); minimumWidth = dp(44)
-            row.addView(this, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+            row.addView(this)
         }
         val minus = smallButton("−")
         val plus = smallButton("+")
@@ -641,9 +397,7 @@ class MainActivity : Activity() {
             v.translationX = Prefs.panX(this) * frame.width
             v.translationY = Prefs.panY(this) * frame.height
         }
-        val colors = Prefs.colorFilter(this)
-        preview.colorFilter = colors
-        videoPreview.setColorFilter(colors) // the video preview shows colors too now
+        preview.colorFilter = Prefs.colorFilter(this)
         if (::focalOverlay.isInitialized) focalOverlay.invalidate()
         applyPreviewSwirl()
     }
@@ -765,10 +519,7 @@ class MainActivity : Activity() {
                     if (o.placingIndex == i) toast("Now tap the spot for point ${i + 1} on the preview")
                 }
             }
-            row.addView(b, android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply {
-                marginStart = if (i == 0) 0 else dp(4); marginEnd = if (i == 3) 0 else dp(4)
-                topMargin = dp(6)
-            })
+            row.addView(b, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
             pointButtons += b
         }
         refreshBreathUi()
@@ -779,11 +530,7 @@ class MainActivity : Activity() {
         focalOverlay.showPoints = true
         focalOverlay.activeIndex = if (mode in 1..4) mode - 1 else -1
         pointButtons.forEachIndexed { i, b ->
-            val placing = focalOverlay.placingIndex == i
-            b.text = if (placing) "Tap preview…" else "Set ${i + 1}"
-            // The point being placed gets the filled accent look.
-            b.background = getDrawable(if (placing) R.drawable.btn_primary else R.drawable.btn_tonal)
-            b.setTextColor(getColor(if (placing) R.color.on_accent else R.color.on_tonal))
+            b.text = if (focalOverlay.placingIndex == i) "Tap preview…" else "Set ${i + 1}"
         }
         focalOverlay.invalidate()
     }
@@ -867,7 +614,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_PICK = 1
-        private const val REQ_PICK_LOCK = 2
 
         /** Same swirl as the wallpaper (inverse warp), in the preview view's pixel space. */
         private const val PREVIEW_SWIRL_AGSL = """

@@ -17,7 +17,7 @@ internal sealed class TrayApp : ApplicationContext
     private static readonly double[] Brights = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2 };
     private static readonly double[] Sats = { 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2 };
     private readonly ToolStripMenuItem _fitItem, _startupItem, _speedItem, _zoomItem, _flipHItem, _flipVItem, _hueItem,
-        _brightItem, _satItem, _panItem, _breathItem, _swirlItem, _invertItem, _pauseItem;
+        _brightItem, _satItem, _panItem, _breathItem, _swirlItem, _invertItem;
     private readonly List<WallpaperForm> _forms = new();
     private readonly System.Windows.Forms.Timer _coverTimer = new() { Interval = 1500 };
     private readonly ExplorerWatcher _watcher;
@@ -68,9 +68,6 @@ internal sealed class TrayApp : ApplicationContext
         var settingsItem = new ToolStripMenuItem("Settings…", null, (_, _) => OpenSettings());
         settingsItem.Font = new Font(settingsItem.Font, FontStyle.Bold); // default (double-click) action
         menu.Items.Add(settingsItem);
-        _pauseItem = new ToolStripMenuItem("Pause", null, (_, _) => SetPaused(!_settings.Paused))
-            { Checked = _settings.Paused, ShortcutKeyDisplayString = "Middle-click icon" };
-        menu.Items.Add(_pauseItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Choose GIF or video…", null, (_, _) => ChooseFile());
         menu.Items.Add(_speedItem);
@@ -146,10 +143,8 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(_fitItem);
         menu.Items.Add(_startupItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Check for updates", null, (_, _) => _ = CheckForUpdateAsync(manual: true));
         menu.Items.Add("Exit", null, (_, _) => ExitApp());
 
-        Theme.StyleMenu(menu);
         _tray = new NotifyIcon
         {
             Icon = LoadTrayIcon(),
@@ -158,37 +153,11 @@ internal sealed class TrayApp : ApplicationContext
             Visible = true,
         };
         _tray.DoubleClick += (_, _) => OpenSettings();
-        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Middle) SetPaused(!_settings.Paused); };
-        UpdateTrayText();
 
-        _watcher = new ExplorerWatcher(() => _ = RebuildAsync(), UpdatePausedState);
-        // Stop completely while the PC is locked, and follow Windows' Energy saver.
-        SystemEvents.SessionSwitch += (_, e) =>
-        {
-            if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect) _locked = true;
-            else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect) _locked = false;
-            UpdatePausedState();
-        };
-        try
-        {
-            global::Windows.System.Power.PowerManager.EnergySaverStatusChanged += (_, _) =>
-                _ui.BeginInvoke(new Action(() => { UpdatePausedState(); ApplyFrameRate(); }));
-        }
-        catch { } // not available on this edition of Windows
+        _watcher = new ExplorerWatcher(() => _ = RebuildAsync());
         SystemEvents.DisplaySettingsChanged += (_, _) => _ = RebuildAsync();
         _coverTimer.Tick += (_, _) => UpdatePausedState();
         _coverTimer.Start();
-
-        // Auto-update: shortly after start, then every 6 hours.
-        Updater.CleanOldCopies();
-        if (Environment.GetCommandLineArgs().Contains("--updated"))
-            _tray.ShowBalloonTip(4000, "GIF Wallpaper", $"Updated to build {Updater.CurrentBuild}.", ToolTipIcon.Info);
-        _updateTimer.Tick += (_, _) => { if (_settings.AutoUpdate) _ = CheckForUpdateAsync(manual: false); };
-        _updateTimer.Start();
-        _ = Task.Delay(TimeSpan.FromMinutes(1)).ContinueWith(_ => _ui.BeginInvoke(new Action(() =>
-        {
-            if (_settings.AutoUpdate) _ = CheckForUpdateAsync(manual: false);
-        })));
 
         if (_settings.MediaPath != null && File.Exists(_settings.MediaPath))
             _ = RebuildAsync();
@@ -232,85 +201,6 @@ internal sealed class TrayApp : ApplicationContext
         _invertItem.Checked = _settings.Invert;
         foreach (var f in _forms) f.SetColor(_settings);
     }
-
-    private bool _locked;
-    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 6 * 3600 * 1000 };
-    private bool _checkingUpdate;
-
-    internal void SetAutoUpdate(bool on)
-    {
-        _settings.AutoUpdate = on;
-        _settings.Save();
-    }
-
-    /// <summary>Looks for a newer build; if there is one, downloads it and hands over to it.</summary>
-    internal async Task CheckForUpdateAsync(bool manual)
-    {
-        if (_checkingUpdate) return;
-        _checkingUpdate = true;
-        void Tell(string msg) { if (manual) _tray.ShowBalloonTip(4000, "GIF Wallpaper", msg, ToolTipIcon.Info); }
-        try
-        {
-            int? latest = await Updater.LatestBuildAsync();
-            if (latest == null) { Tell("Couldn't reach GitHub to check for updates."); return; }
-            if (latest <= Updater.CurrentBuild) { Tell($"You're up to date (build {Updater.CurrentBuild})."); return; }
-            Tell($"Downloading build {latest}…");
-            string? exe = await Updater.DownloadAsync(latest.Value);
-            if (exe == null) { Tell("The update download didn't work. It will try again later."); return; }
-            Updater.Launch(exe); // the new copy asks this one to quit and takes over
-        }
-        finally { _checkingUpdate = false; }
-    }
-
-    private static bool EnergySaverOn()
-    {
-        try { return global::Windows.System.Power.PowerManager.EnergySaverStatus == global::Windows.System.Power.EnergySaverStatus.On; }
-        catch { return false; }
-    }
-
-    /// <summary>Frame rate limit for the page right now (0 = none), including Energy saver.</summary>
-    internal int EffectiveFps()
-    {
-        int fps = Math.Max(0, _settings.FpsCap);
-        if (_settings.SaverMode == 1 && EnergySaverOn())
-            fps = fps == 0 ? Settings.SaverFps : Math.Min(fps, Settings.SaverFps);
-        return fps;
-    }
-
-    private void ApplyFrameRate()
-    {
-        int fps = EffectiveFps();
-        foreach (var f in _forms) f.SetFps(fps);
-    }
-
-    internal void SetFpsCap(int fps)
-    {
-        _settings.FpsCap = fps;
-        _settings.Save();
-        ApplyFrameRate();
-    }
-
-    internal void SetSaverMode(int mode)
-    {
-        _settings.SaverMode = mode;
-        _settings.Save();
-        ApplyFrameRate();
-        UpdatePausedState();
-    }
-
-    /// <summary>Pause or resume the wallpaper on every monitor (a still frame stays up).</summary>
-    internal void SetPaused(bool paused)
-    {
-        _settings.Paused = paused;
-        _settings.Save();
-        _pauseItem.Checked = paused;
-        UpdateTrayText();
-        UpdatePausedState();
-        if (_settingsForm is { IsDisposed: false }) _settingsForm.RefreshAll();
-    }
-
-    private void UpdateTrayText() =>
-        _tray.Text = _settings.Paused ? "GIF Wallpaper (paused)" : "GIF Wallpaper";
 
     /// <summary>Change swirl settings and apply them live.</summary>
     internal void UpdateSwirl(Action<Settings> change)
@@ -452,8 +342,8 @@ internal sealed class TrayApp : ApplicationContext
 
     internal void SetHue(int deg)
     {
-        // Keep within -360..360 (the slider's range); beyond that it wraps around the color wheel.
-        if (deg > 360 || deg < -360) deg = ((deg + 360) % 720 + 720) % 720 - 360;
+        // Keep within -180..180 so it wraps around the color wheel.
+        deg = ((deg + 180) % 360 + 360) % 360 - 180;
         _settings.Hue = deg;
         _settings.Save();
         UpdateHueChecks();
@@ -564,10 +454,8 @@ internal sealed class TrayApp : ApplicationContext
                 form.Show();
                 Desktop.Place(form.Handle, screen.Bounds);
                 _forms.Add(form);
-                await form.LoadAsync(_env, pageFolder, mediaName, _settings, EffectiveFps());
+                await form.LoadAsync(_env, pageFolder, mediaName, _settings);
             }
-            UpdatePausedState(); // apply a saved pause right away
-
         }
         finally
         {
@@ -612,11 +500,8 @@ internal sealed class TrayApp : ApplicationContext
             var screen = Screen.FromHandle(fg);
             if (IsZoomed(fg) || rect.Contains(screen.Bounds)) covered = screen.Bounds;
         }
-        // Nothing to see while locked, with the display off, or paused by the user / Energy saver.
-        bool hidden = _settings.Paused || _locked || !_watcher.DisplayOn ||
-                      (_settings.SaverMode == 2 && EnergySaverOn());
         foreach (var f in _forms)
-            f.SetPaused(hidden || covered == f.TargetScreen.Bounds);
+            f.SetPaused(covered == f.TargetScreen.Bounds);
     }
 
     private static bool IsShellWindow(IntPtr hwnd)
@@ -630,7 +515,6 @@ internal sealed class TrayApp : ApplicationContext
     private void ExitApp()
     {
         _coverTimer.Stop();
-        _updateTimer.Stop();
         _settingsForm?.Close();
         CloseForms();
         Desktop.RefreshStaticWallpaper();
@@ -651,45 +535,23 @@ internal sealed class TrayApp : ApplicationContext
     private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder sb, int max);
 }
 
-/// <summary>
-/// Hidden window that notices when Explorer restarts (so the wallpaper can re-attach) and when
-/// the display turns off or on (so the wallpaper stops while nobody can see it).
-/// </summary>
+/// <summary>Hidden window that notices when Explorer restarts, so the wallpaper can re-attach.</summary>
 internal sealed class ExplorerWatcher : NativeWindow
 {
     private static readonly int TaskbarCreated = RegisterWindowMessage("TaskbarCreated");
-    private static Guid ConsoleDisplayState = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
-    private readonly Action _onRestart, _onDisplay;
+    private readonly Action _onRestart;
 
-    public bool DisplayOn { get; private set; } = true;
-
-    public ExplorerWatcher(Action onRestart, Action onDisplay)
+    public ExplorerWatcher(Action onRestart)
     {
         _onRestart = onRestart;
-        _onDisplay = onDisplay;
         CreateHandle(new CreateParams());
-        RegisterPowerSettingNotification(Handle, ref ConsoleDisplayState, 0 /*DEVICE_NOTIFY_WINDOW_HANDLE*/);
     }
 
     protected override void WndProc(ref Message m)
     {
-        const int WM_POWERBROADCAST = 0x0218, PBT_POWERSETTINGCHANGE = 0x8013;
         if (m.Msg == TaskbarCreated) _onRestart();
-        else if (m.Msg == WM_POWERBROADCAST && (int)m.WParam == PBT_POWERSETTINGCHANGE && m.LParam != IntPtr.Zero)
-        {
-            // POWERBROADCAST_SETTING: GUID, DWORD length, then the data (0 off, 1 on, 2 dimmed).
-            var guid = Marshal.PtrToStructure<Guid>(m.LParam);
-            if (guid == ConsoleDisplayState)
-            {
-                DisplayOn = Marshal.ReadInt32(m.LParam, 20) != 0;
-                _onDisplay();
-            }
-        }
         base.WndProc(ref m);
     }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid powerSettingGuid, int flags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegisterWindowMessage(string msg);

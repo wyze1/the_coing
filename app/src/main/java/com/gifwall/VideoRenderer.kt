@@ -23,39 +23,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Draws the wallpaper with OpenGL (on the GPU): either a video (MediaPlayer frames) or, in
- * [image] mode, GIF/WebP frames handed over as bitmaps with [submitFrame]. Zoom, fit, pan, flip,
- * colors, breathing and swirl are all done here. All GL and MediaPlayer work runs on its own thread.
- *
- * If the GPU surface or the video decoder stops working (Android can take them back while the
- * screen is off), [broken] turns true and [onBroken] runs on the main thread so the wallpaper can
- * rebuild itself.
+ * Plays a video onto the wallpaper surface with OpenGL, so it can be zoomed,
+ * fitted or cropped. All GL and MediaPlayer work happens on its own thread.
  */
-class VideoRenderer(
-    private val output: Surface,
-    private val file: File?,
-    private val image: Boolean = false,
-) {
-    @Volatile var broken = false
-        private set
-    /** Called on the main thread when rendering stopped working. */
-    var onBroken: (() -> Unit)? = null
-    private val main = Handler(android.os.Looper.getMainLooper())
-
-    /** Diagnostic messages (set by the engine; goes to the debug log). */
-    var log: ((String) -> Unit)? = null
-    private var firstFrameLogged = false
-    private fun note(msg: String) { val l = log ?: return; main.post { l(msg) } }
-
-    private fun markBroken() {
-        if (broken) return
-        note("renderer broken")
-        broken = true
-        main.post { onBroken?.invoke() }
-    }
-
-    /** Where the video is now (ms), so a rebuilt renderer can continue from there. */
-    fun positionMs(): Int = runCatching { if (ready) player?.currentPosition ?: 0 else 0 }.getOrDefault(0)
+class VideoRenderer(private val output: Surface, private val file: File) {
 
     private val thread = HandlerThread("video-wallpaper").apply { start() }
     private val h = Handler(thread.looper)
@@ -89,7 +60,7 @@ class VideoRenderer(
         override fun run() {
             if (!visible || !needsTick()) return
             draw(updateTexture = false)
-            h.postDelayed(this, max(16L, frameInterval))
+            h.postDelayed(this, 16)
         }
     }
 
@@ -117,52 +88,15 @@ class VideoRenderer(
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(16 * 4)
         .order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    private var seekMs = 0
-
     /** Call [setLayout] and [setColor] right after this to apply the user's settings. */
-    fun start(width: Int, height: Int, speed: Float, seekMs: Int = 0) = h.post {
+    fun start(width: Int, height: Int, speed: Float) = h.post {
         viewW = max(1, width); viewH = max(1, height)
         this.speed = speed
-        this.seekMs = seekMs
         runCatching {
             initEgl()
             initGl()
-            if (image) {
-                // Bitmaps have their first row at the top; flip v so the shader's math matches video.
-                android.opengl.Matrix.setIdentityM(texMatrix, 0)
-                texMatrix[5] = -1f
-                texMatrix[13] = 1f
-            } else initPlayer()
-        }.onFailure { note("renderer start failed: $it"); markBroken() }
-    }
-
-    /**
-     * Image mode: show this frame. [done] runs (on the GL thread) once the bitmap has been copied
-     * to the GPU and may be drawn into again.
-     */
-    fun submitFrame(bmp: android.graphics.Bitmap, done: () -> Unit) {
-        val posted = h.post {
-            try {
-                if (eglSurface != EGL14.EGL_NO_SURFACE && !bmp.isRecycled) {
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-                    if (bmp.width == videoW && bmp.height == videoH && hasFrame) {
-                        android.opengl.GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp)
-                    } else {
-                        android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-                    }
-                    videoW = bmp.width
-                    videoH = bmp.height
-                    hasFrame = true
-                    draw(updateTexture = false)
-                }
-            } catch (e: Exception) {
-                note("frame upload failed: $e")
-                markBroken()
-            } finally {
-                done()
-            }
+            initPlayer()
         }
-        if (!posted) done() // renderer already shut down
     }
 
     fun setSize(width: Int, height: Int) = h.post {
@@ -189,31 +123,13 @@ class VideoRenderer(
         draw(updateTexture = false)
     }
 
-    // Frame rate limit: at most one drawn frame per this many ms (0 = no limit).
-    private var frameInterval = 0L
-    private var lastDrawAt = 0L
-
-    fun setFrameInterval(ms: Long) = h.post { frameInterval = ms }
-
     fun setSpeed(speed: Float) = h.post {
         this.speed = speed
         if (visible) applySpeed()
     }
 
-    // Animation clock that stands still while hidden or paused (see the engine's clock).
-    private var clockOffset = 0L
-    private var frozenAt = -1L
-    private fun clock() =
-        if (frozenAt >= 0) frozenAt else android.os.SystemClock.uptimeMillis() - clockOffset
-
     fun setVisible(v: Boolean) = h.post {
         visible = v
-        if (v && frozenAt >= 0) {
-            clockOffset = android.os.SystemClock.uptimeMillis() - frozenAt
-            frozenAt = -1
-        } else if (!v && frozenAt < 0) {
-            frozenAt = clock()
-        }
         startBreathTick()
         val p = player ?: return@post
         if (!ready) return@post
@@ -256,7 +172,7 @@ class VideoRenderer(
             )
             setSurface(surface)
             surface.release() // the player keeps its own reference
-            setDataSource(file!!.path)
+            setDataSource(file.path)
             isLooping = true
             setVolume(0f, 0f)
             setOnVideoSizeChangedListener { _, w, hgt ->
@@ -265,28 +181,20 @@ class VideoRenderer(
             }
             setOnPreparedListener {
                 ready = true
-                // Continue where a previous renderer left off (or show the first frame if paused).
-                if (seekMs > 0 || !visible) runCatching { it.seekTo(seekMs) }
                 if (visible) { it.start(); applySpeed() }
             }
-            // The decoder died (Android can reclaim it while the screen is off): rebuild.
-            setOnErrorListener { _, what, extra -> note("video error $what/$extra"); markBroken(); true }
+            setOnErrorListener { _, _, _ -> true }
             prepareAsync()
         }
     }
 
     private fun draw(updateTexture: Boolean) {
         if (eglSurface == EGL14.EGL_NO_SURFACE) return
-        val st = texture
-        if (st == null && !image) return
-        if (updateTexture && st != null) {
+        val st = texture ?: return
+        if (updateTexture) {
             runCatching { st.updateTexImage(); st.getTransformMatrix(texMatrix) }
             hasFrame = true
         }
-        // Over the frame rate limit: keep the newest video frame but skip drawing it this time.
-        val now = android.os.SystemClock.uptimeMillis()
-        if (updateTexture && frameInterval > 0 && now - lastDrawAt < frameInterval) return
-        lastDrawAt = now
         GLES20.glViewport(0, 0, viewW, viewH)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -306,7 +214,7 @@ class VideoRenderer(
             var fx = 0f
             var fy = 0f
             breath?.let { cfg ->
-                Breath.at(cfg, clock())?.let { b ->
+                Breath.at(cfg, android.os.SystemClock.uptimeMillis())?.let { b ->
                     bs = b.scale
                     fx = ox - hw + b.fx * 2f * hw
                     fy = oy + hh - b.fy * 2f * hh
@@ -333,7 +241,7 @@ class VideoRenderer(
             GLES20.glEnableVertexAttribArray(aTex)
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uTex"), 1, false, texMatrix, 0)
             // Colors: 3x3 matrix (column-major for GL) + offset.
-            val aff = colorCfg?.let { ColorFx.affine(it, clock()) }
+            val aff = colorCfg?.let { ColorFx.affine(it, android.os.SystemClock.uptimeMillis()) }
             if (aff != null) for (i in 0 until 9) hue[i] = aff[(i % 3) * 3 + i / 3]
             GLES20.glUniformMatrix3fv(GLES20.glGetUniformLocation(program, "uHue"), 1, false, hue, 0)
             GLES20.glUniform3f(
@@ -341,7 +249,7 @@ class VideoRenderer(
                 aff?.get(9) ?: 0f, aff?.get(10) ?: 0f, aff?.get(11) ?: 0f,
             )
             // Swirl: center, radius (in aspect-corrected image units) and twist angle.
-            val sw = swirl?.let { Swirl.at(it, clock()) }
+            val sw = swirl?.let { Swirl.at(it, android.os.SystemClock.uptimeMillis()) }
             val aspect = videoW.toFloat() / videoH
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAspect"), aspect)
             GLES20.glUniform4f(
@@ -350,23 +258,11 @@ class VideoRenderer(
                 (sw?.size ?: 0f) * min(aspect, 1f) * 0.5f, sw?.angle ?: 0f,
             )
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(texTarget, texId)
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
-        if (EGL14.eglSwapBuffers(display, eglSurface)) {
-            if (!firstFrameLogged && hasFrame) { firstFrameLogged = true; note("first frame shown (${videoW}x$videoH)") }
-        } else {
-            // The surface or GPU context is gone (e.g. taken back while the screen was off).
-            val err = EGL14.eglGetError()
-            note("eglSwapBuffers failed: 0x${Integer.toHexString(err)}")
-            when (err) {
-                EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW, EGL14.EGL_CONTEXT_LOST,
-                EGL14.EGL_BAD_CONTEXT -> markBroken()
-            }
-        }
+        EGL14.eglSwapBuffers(display, eglSurface)
     }
-
-    private val texTarget get() = if (image) GLES20.GL_TEXTURE_2D else GLES11Ext.GL_TEXTURE_EXTERNAL_OES
 
     private fun initEgl() {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -412,9 +308,10 @@ class VideoRenderer(
                 vLocal = aTex.xy; // 0..1 across the picture, v pointing up
             }
         """
-        val fs = (if (image) "" else "#extension GL_OES_EGL_image_external : require\n") + """
+        val fs = """
+            #extension GL_OES_EGL_image_external : require
             precision highp float;
-            uniform SAMPLER sTex;
+            uniform samplerExternalOES sTex;
             uniform mat4 uTex;
             uniform mat3 uHue;
             uniform vec3 uOff;
@@ -444,18 +341,17 @@ class VideoRenderer(
         """
         program = GLES20.glCreateProgram()
         GLES20.glAttachShader(program, compile(GLES20.GL_VERTEX_SHADER, vs))
-        GLES20.glAttachShader(program, compile(GLES20.GL_FRAGMENT_SHADER,
-            fs.trimIndent().replace("SAMPLER", if (image) "sampler2D" else "samplerExternalOES")))
+        GLES20.glAttachShader(program, compile(GLES20.GL_FRAGMENT_SHADER, fs))
         GLES20.glLinkProgram(program)
 
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
         texId = ids[0]
-        GLES20.glBindTexture(texTarget, texId)
-        GLES20.glTexParameteri(texTarget, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(texTarget, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(texTarget, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(texTarget, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
     }
 
     private fun compile(type: Int, src: String): Int {

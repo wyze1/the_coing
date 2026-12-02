@@ -15,16 +15,6 @@ internal sealed class Settings
     public double Saturation { get; set; } = 1.0;
     public double PanX { get; set; }
     public double PanY { get; set; }
-    public bool Paused { get; set; }                   // user pause: show a still frame
-    public bool AutoUpdate { get; set; } = true;
-    public int FpsCap { get; set; }                    // 0 = no limit
-    public int SaverMode { get; set; } = 1;            // while Energy saver is on: 0 ignore, 1 cap, 2 pause
-
-    public const int SaverFps = 15;
-    public static readonly int[] FpsChoices = { 0, 60, 30, 24, 15, 10, 5 };
-    public static readonly string[] FpsNames = FpsChoices.Select(f => f == 0 ? "No limit" : f + " fps").ToArray();
-    public static readonly string[] SaverNames =
-        { "Keep playing normally", $"Limit to {SaverFps} fps", "Pause (still frame)" };
 
     // Breathing: slow zoom in/out around a focal point (image fractions 0..1).
     public bool Breathe { get; set; }

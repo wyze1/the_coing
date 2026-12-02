@@ -14,13 +14,9 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _flipH = new() { Text = "Flip horizontally", AutoSize = true };
     private readonly CheckBox _flipV = new() { Text = "Flip vertically", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
-    private readonly CheckBox _autoUpdate = new() { Text = "Update automatically", AutoSize = true };
-    private readonly CheckBox _paused = new() { Text = "Paused (show a still frame; middle-click the tray icon to toggle)", AutoSize = true };
     private readonly CheckBox _invert = new() { Text = "Invert colors (negative)", AutoSize = true };
     private readonly Label _panLabel = new() { AutoSize = true };
     private readonly CheckBox _breathe = new() { Text = "Make the picture breathe (slow zoom in and out)", AutoSize = true };
-    private readonly ComboBox _fpsCap = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-    private readonly ComboBox _saverMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly ComboBox _breathMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
     private readonly PointPicker _picker = new();
     private readonly RadioButton[] _placeButtons = new RadioButton[4];
@@ -38,8 +34,7 @@ internal sealed class SettingsForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        Font = Theme.UiFont(10f);
-        Theme.StyleWindow(this);
+        Font = new Font("Segoe UI", 9.5f);
 
         var root = new TableLayoutPanel
         {
@@ -68,7 +63,7 @@ internal sealed class SettingsForm : Form
         };
 
         // --- File
-        var choose = new RoundButton { Text = "Choose GIF or video…", AutoSize = true, Primary = true };
+        var choose = new Button { Text = "Choose GIF or video…", AutoSize = true };
         choose.Click += async (_, _) =>
         {
             _app.ChooseFile();
@@ -79,51 +74,6 @@ internal sealed class SettingsForm : Form
         AddFullRow(root, Heading("Wallpaper file"));
         AddFullRow(root, _fileLabel);
         AddFullRow(root, choose);
-        AddFullRow(root, _paused);
-        _paused.CheckedChanged += (_, _) => { if (!_loading) _app.SetPaused(_paused.Checked); };
-
-        // --- Updates
-        AddFullRow(root, Heading("Updates"));
-        var updRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
-        _autoUpdate.Margin = new Padding(3, 7, 12, 3);
-        _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) _app.SetAutoUpdate(_autoUpdate.Checked); };
-        updRow.Controls.Add(_autoUpdate);
-        var checkNow = new RoundButton { Text = "Check now", AutoSize = true };
-        checkNow.Click += (_, _) => _ = _app.CheckForUpdateAsync(manual: true);
-        updRow.Controls.Add(checkNow);
-        updRow.Controls.Add(new Label
-        {
-            Text = $"Build {Updater.CurrentBuild}", AutoSize = true, ForeColor = SystemColors.GrayText,
-            Margin = new Padding(12, 9, 3, 3),
-        });
-        AddFullRow(root, updRow);
-
-        // --- Battery saver
-        AddFullRow(root, Heading("Battery saver"));
-        var fpsRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
-        fpsRow.Controls.Add(new Label { Text = "Frame rate limit", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
-        _fpsCap.Items.AddRange(Settings.FpsNames);
-        _fpsCap.SelectedIndexChanged += (_, _) =>
-        {
-            if (!_loading && _fpsCap.SelectedIndex >= 0) _app.SetFpsCap(Settings.FpsChoices[_fpsCap.SelectedIndex]);
-        };
-        fpsRow.Controls.Add(_fpsCap);
-        AddFullRow(root, fpsRow);
-        var saverRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
-        saverRow.Controls.Add(new Label { Text = "When Energy saver is on", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
-        _saverMode.Items.AddRange(Settings.SaverNames);
-        _saverMode.SelectedIndexChanged += (_, _) =>
-        {
-            if (!_loading && _saverMode.SelectedIndex >= 0) _app.SetSaverMode(_saverMode.SelectedIndex);
-        };
-        saverRow.Controls.Add(_saverMode);
-        AddFullRow(root, saverRow);
-        AddFullRow(root, new Label
-        {
-            AutoSize = true, ForeColor = SystemColors.GrayText,
-            Text = "The wallpaper always stops while the PC is locked, the display is off, or a full-screen app covers it.\n" +
-                   "The limit applies to GIF frames and effects; videos play at their own frame rate.",
-        });
 
         // --- Layout
         AddFullRow(root, Heading("Picture"));
@@ -137,7 +87,7 @@ internal sealed class SettingsForm : Form
             get: () => _app.Current.Zoom, set: _app.SetZoom, fmt: v => Pct(v));
         AddSlider(root, "Speed", 0.1, 5, 1, log: true, step: 0.01,
             get: () => _app.Current.Speed, set: _app.SetSpeed, fmt: v => Num(v) + "×");
-        AddSlider(root, "Hue", -360, 360, 0, log: false, step: 1,
+        AddSlider(root, "Hue", -180, 180, 0, log: false, step: 1,
             get: () => _app.Current.Hue, set: v => _app.SetHue((int)Math.Round(v)),
             fmt: v => v == 0 ? "normal" : (v > 0 ? "+" : "−") + Num(Math.Abs(v)) + "°");
         AddSlider(root, "Brightness", 0, 3, 1, log: false, step: 0.005,
@@ -220,7 +170,7 @@ internal sealed class SettingsForm : Form
             _placeButtons[i] = rb;
             placeRow.Controls.Add(rb);
         }
-        var refreshPic = new RoundButton { Text = "Refresh picture", AutoSize = true, Margin = new Padding(12, 3, 3, 3) };
+        var refreshPic = new Button { Text = "Refresh picture", AutoSize = true, Margin = new Padding(12, 3, 3, 3) };
         refreshPic.Click += async (_, _) => await LoadFrameAsync();
         placeRow.Controls.Add(refreshPic);
         AddFullRow(root, placeRow);
@@ -272,9 +222,9 @@ internal sealed class SettingsForm : Form
         _startup.CheckedChanged += (_, _) => { if (!_loading) _app.SetStartup(_startup.Checked); };
         AddFullRow(root, _startup);
 
-        var resetAll = new RoundButton { Text = "Reset all adjustments", AutoSize = true };
+        var resetAll = new Button { Text = "Reset all adjustments", AutoSize = true };
         resetAll.Click += (_, _) => ResetAll();
-        var close = new RoundButton { Text = "Close", AutoSize = true };
+        var close = new Button { Text = "Close", AutoSize = true };
         close.Click += (_, _) => Close();
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
         buttons.Controls.Add(resetAll);
@@ -282,7 +232,6 @@ internal sealed class SettingsForm : Form
         AddFullRow(root, buttons);
         CancelButton = close;
 
-        Theme.Apply(this);
         RefreshAll();
         Shown += async (_, _) => await LoadFrameAsync();
         // Pick up changes made from the tray menu while this window was open.
@@ -311,7 +260,7 @@ internal sealed class SettingsForm : Form
         RefreshAll();
     }
 
-    internal void RefreshAll()
+    private void RefreshAll()
     {
         _loading = true;
         try
@@ -324,10 +273,6 @@ internal sealed class SettingsForm : Form
             _flipV.Checked = s.FlipV;
             _startup.Checked = TrayApp.IsStartupEnabled();
             _invert.Checked = s.Invert;
-            _paused.Checked = s.Paused;
-            _autoUpdate.Checked = s.AutoUpdate;
-            _fpsCap.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.FpsChoices, s.FpsCap));
-            _saverMode.SelectedIndex = Math.Clamp(s.SaverMode, 0, Settings.SaverNames.Length - 1);
             _breathe.Checked = s.Breathe;
             _swirl.Checked = s.Swirl;
             _swirlCenter.SelectedIndex = Math.Clamp(s.SwirlCenter, 0, 4);
@@ -413,14 +358,14 @@ internal sealed class SettingsForm : Form
 
     private static Label Heading(string text) => new()
     {
-        Text = text, AutoSize = true, Font = Theme.HeadingFont(13f),
-        Margin = new Padding(3, 20, 3, 6),
+        Text = text, AutoSize = true, Font = new Font("Segoe UI Semibold", 10.5f),
+        Margin = new Padding(3, 12, 3, 4),
     };
 
-    private static RoundButton SmallButton(string text) => new()
+    private static Button SmallButton(string text) => new()
     {
         Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(34, 30), Margin = new Padding(2, 3, 2, 3),
+        MinimumSize = new Size(32, 0), Margin = new Padding(2, 3, 2, 3),
     };
 
     /// <summary>Runs the action on press, then repeatedly while the button is held.</summary>
