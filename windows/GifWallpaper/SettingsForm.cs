@@ -14,6 +14,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _flipH = new() { Text = "Flip horizontally", AutoSize = true };
     private readonly CheckBox _flipV = new() { Text = "Flip vertically", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Start with Windows", AutoSize = true };
+    private readonly CheckBox _autoUpdate = new() { Text = "Update automatically", AutoSize = true };
     private readonly CheckBox _invert = new() { Text = "Invert colors (negative)", AutoSize = true };
     private readonly Label _panLabel = new() { AutoSize = true };
     private readonly CheckBox _breathe = new() { Text = "Make the picture breathe (slow zoom in and out)", AutoSize = true };
@@ -218,6 +219,21 @@ internal sealed class SettingsForm : Form
         AddFullRow(root, swirlRow);
 
         // --- App
+        AddFullRow(root, Heading("Updates"));
+        var updRow = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        _autoUpdate.Margin = new Padding(3, 7, 12, 3);
+        _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) _app.SetAutoUpdate(_autoUpdate.Checked); };
+        updRow.Controls.Add(_autoUpdate);
+        var checkNow = new Button { Text = "Check now", AutoSize = true };
+        checkNow.Click += (_, _) => _ = _app.CheckForUpdateAsync(manual: true);
+        updRow.Controls.Add(checkNow);
+        updRow.Controls.Add(new Label
+        {
+            Text = $"Build {Updater.CurrentBuild}", AutoSize = true, ForeColor = SystemColors.GrayText,
+            Margin = new Padding(12, 9, 3, 3),
+        });
+        AddFullRow(root, updRow);
+
         AddFullRow(root, Heading("App"));
         _startup.CheckedChanged += (_, _) => { if (!_loading) _app.SetStartup(_startup.Checked); };
         AddFullRow(root, _startup);
@@ -272,6 +288,7 @@ internal sealed class SettingsForm : Form
             _flipH.Checked = s.FlipH;
             _flipV.Checked = s.FlipV;
             _startup.Checked = TrayApp.IsStartupEnabled();
+            _autoUpdate.Checked = s.AutoUpdate;
             _invert.Checked = s.Invert;
             _breathe.Checked = s.Breathe;
             _swirl.Checked = s.Swirl;

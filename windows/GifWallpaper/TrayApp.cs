@@ -143,6 +143,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(_fitItem);
         menu.Items.Add(_startupItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Check for updates", null, (_, _) => _ = CheckForUpdateAsync(manual: true));
         menu.Items.Add("Exit", null, (_, _) => ExitApp());
 
         _tray = new NotifyIcon
@@ -158,6 +159,17 @@ internal sealed class TrayApp : ApplicationContext
         SystemEvents.DisplaySettingsChanged += (_, _) => _ = RebuildAsync();
         _coverTimer.Tick += (_, _) => UpdatePausedState();
         _coverTimer.Start();
+
+        // Auto-update: shortly after start, then every 6 hours.
+        Updater.CleanOldCopies();
+        if (Environment.GetCommandLineArgs().Contains("--updated"))
+            _tray.ShowBalloonTip(4000, "GIF Wallpaper", $"Updated to build {Updater.CurrentBuild}.", ToolTipIcon.Info);
+        _updateTimer.Tick += (_, _) => { if (_settings.AutoUpdate) _ = CheckForUpdateAsync(manual: false); };
+        _updateTimer.Start();
+        _ = Task.Delay(TimeSpan.FromMinutes(1)).ContinueWith(_ => _ui.BeginInvoke(new Action(() =>
+        {
+            if (_settings.AutoUpdate) _ = CheckForUpdateAsync(manual: false);
+        })));
 
         if (_settings.MediaPath != null && File.Exists(_settings.MediaPath))
             _ = RebuildAsync();
@@ -512,9 +524,38 @@ internal sealed class TrayApp : ApplicationContext
         return c is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
     }
 
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 6 * 3600 * 1000 };
+    private bool _checkingUpdate;
+
+    internal void SetAutoUpdate(bool on)
+    {
+        _settings.AutoUpdate = on;
+        _settings.Save();
+    }
+
+    /// <summary>Looks for a newer build; if there is one, downloads it and hands over to it.</summary>
+    internal async Task CheckForUpdateAsync(bool manual)
+    {
+        if (_checkingUpdate) return;
+        _checkingUpdate = true;
+        void Tell(string msg) { if (manual) _tray.ShowBalloonTip(4000, "GIF Wallpaper", msg, ToolTipIcon.Info); }
+        try
+        {
+            int? latest = await Updater.LatestBuildAsync();
+            if (latest == null) { Tell("Couldn't reach GitHub to check for updates."); return; }
+            if (latest <= Updater.CurrentBuild) { Tell($"You're up to date (build {Updater.CurrentBuild})."); return; }
+            Tell($"Downloading build {latest}…");
+            string? exe = await Updater.DownloadAsync(latest.Value);
+            if (exe == null) { Tell("The update download didn't work. It will try again later."); return; }
+            Updater.Launch(exe); // the new copy asks this one to quit and takes over
+        }
+        finally { _checkingUpdate = false; }
+    }
+
     private void ExitApp()
     {
         _coverTimer.Stop();
+        _updateTimer.Stop();
         _settingsForm?.Close();
         CloseForms();
         Desktop.RefreshStaticWallpaper();

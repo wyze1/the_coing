@@ -6,7 +6,8 @@
 >   - `Prefs` moves settings and pictures back from device-protected storage, where builds 45–47 kept them.
 > - Everything from Nov 30 to Dec 1 is still in git history: pause, lock-screen picture, battery saver, auto-update, new look, GPU GIF rendering, the hue changes and the emulator device test. See commits after `1628fc7` up to `00c3ba2`.
 > - Android 2.4.1 (build 51) adds only the auto-updater back on top of the restored app: `Updater.kt` with its own "updater" prefs file, and `UpdateJob.kt`, a daily JobScheduler check. The wallpaper engine and renderer are unchanged from Nov 26.
-> - The restored Windows app has no updater.
+> - The restored Windows app likewise has only the updater added back: `Updater.cs`, tray "Check for updates", and an Updates row in Settings. It checks 1 min after start and every 6 h.
+> - Both apps share the CI run number as their build number (Android versionCode 100+N, Windows version 2.4.N), so they stay in step.
 > - Feature notes below describe the newer code; the device test (`test/device`) targets it and now runs only by hand.
 
 Paste this into a new chat to pick up where we left off.
