@@ -14,7 +14,7 @@ android {
         // Rolled back to the Nov 26 app (2.4). CI passes its run number so this installs over the
         // newer builds (Android refuses a lower version number).
         versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull()?.plus(100) ?: 200
-        versionName = "2.4 (restored)"
+        versionName = "2.4.1"
     }
 
     // Fixed key so new builds install over old ones without uninstalling.
